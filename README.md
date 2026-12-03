@@ -33,7 +33,7 @@ insert 0 fillers on the same texts.</sub>
 
 ## Architecture
 
-<p align="center"><img src="docs/architecture.svg" alt="Caesura architecture" width="900"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Manifestro/caesura/main/docs/architecture.svg" alt="Caesura architecture" width="900"></p>
 
 Caesura generates [Mimi](https://huggingface.co/kyutai/mimi) codes (8 codebooks, 12.5 frames per second) one frame at a
 time, conditioned on a single sequence:
