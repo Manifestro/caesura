@@ -9,6 +9,7 @@ Caesura places fillers, pauses and hesitations on its own, and lets you turn the
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 ![Model](https://img.shields.io/badge/model-~620M-green.svg)
+[![PyPI](https://img.shields.io/pypi/v/caesura-tts.svg)](https://pypi.org/project/caesura-tts/)
 
 </div>
 
@@ -69,7 +70,7 @@ time, conditioned on a single sequence:
 ## Quick start
 
 ```bash
-pip install git+https://github.com/Manifestro/caesura
+pip install caesura-tts
 ```
 
 ```python

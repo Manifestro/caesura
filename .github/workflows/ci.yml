@@ -1,0 +1,23 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Lint
+        run: pipx run ruff check caesura
+      - name: Build
+        run: pipx run build
+      - name: Check the package
+        run: |
+          pipx run twine check dist/*
+          python -m zipfile -l dist/*.whl | grep -q "caesura/silence_codes.json"
