@@ -6,6 +6,7 @@ name: publish
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:  # fallback: run it on the tag (Use workflow from: the tag)
 
 jobs:
   build:
