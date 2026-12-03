@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "caesura"
+version = "0.1.0"
+description = "Text-to-speech that sounds like a person talking: fillers, pauses and liveliness on a dial."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+  "torch>=2.4",
+  "transformers>=4.45",
+  "numpy>=1.26",
+  "nltk>=3.8",
+  "g2p-en>=2.1",
+  "inflect>=7",
+]
+
+[project.scripts]
+caesura-say = "caesura.cli:main"
+
+[tool.setuptools]
+packages = ["caesura"]
+
+[tool.setuptools.package-data]
+caesura = ["silence_codes.json"]
+
+[tool.ruff]
+line-length = 120

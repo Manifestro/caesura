@@ -1,0 +1,243 @@
+"""Caesura inference: text -> speech in one voice, with a manner level (0 calm, 1 lively, 2 very lively).
+
+    from caesura import Caesura
+
+    tts = Caesura.from_checkpoint("caesura.pt", voice="voice.wav")
+    audio = tts.say("Honestly, I didn't expect that at all.", level=1)
+    tts.save(audio, "out.wav")
+
+The voice is a 3-10 s clip of the target speaker (24 kHz mono 16-bit WAV); it is the model's voice prompt.
+"""
+
+import json
+import re
+import wave
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .pt_model import BOS, GAP, Cfg
+from .s2_model import S2, T_PRM, T_TGT, T_TXT
+from .text import clean_text, norm_text
+
+K = 8  # Mimi codebooks used
+FPS = 12.5  # Mimi frames per second
+SR = 24000
+LEN = 576  # the trained sequence length (prefix + speech)
+MIMI = "kyutai/mimi"
+MIMI_REV = "89091b3e466eb6a9d11e537bf26b144f194978f7"
+TOKENIZER = "openai-community/gpt2"
+PAUSE_RUN = 7  # at most 7 silent frames (0.56 s) in a row
+SILENCE = Path(__file__).resolve().parent / "silence_codes.json"
+
+
+def read_wav(path) -> np.ndarray:
+    with wave.open(str(path), "rb") as f:
+        if f.getframerate() != SR or f.getnchannels() != 1 or f.getsampwidth() != 2:
+            raise ValueError(f"{path}: need a 24 kHz mono 16-bit WAV")
+        return np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32) / 32768
+
+
+def chunks(text: str, max_words: int) -> list:
+    """Sentences grouped to <= max_words words; a longer sentence is split at commas, then by words."""
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+    parts = []
+    for s in sents:
+        if len(s.split()) <= max_words:
+            parts.append(s)
+            continue
+        cur = []
+        for piece in re.split(r"(?<=,)\s+", s):
+            w = piece.split()
+            while len(w) > max_words:
+                parts.append(" ".join(w[:max_words]))
+                w = w[max_words:]
+            if cur and len(" ".join(cur + w).split()) > max_words:
+                parts.append(" ".join(cur))
+                cur = []
+            cur += w
+        if cur:
+            parts.append(" ".join(cur))
+    out, cur = [], ""
+    for s in parts:
+        if cur and len((cur + " " + s).split()) > max_words:
+            out.append(cur)
+            cur = s
+        else:
+            cur = (cur + " " + s).strip()
+    if cur:
+        out.append(cur)
+    return out
+
+
+def piece(x: np.ndarray) -> np.ndarray:
+    """Raw codes [n, K] -> delayed rows [n + 1, K]: book 0 as is, books 1.. one frame late, END (GAP) in book 0."""
+    n = len(x)
+    d = np.empty((n + 1, K), np.int64)
+    d[:n, 0] = x[:, 0]
+    d[n, 0] = GAP
+    d[0, 1:] = BOS
+    d[1:, 1:] = x[:, 1:]
+    return d
+
+
+def build_prefix(prm: np.ndarray, tokens: np.ndarray, level: int | None = None):
+    """[SEP prm][voice prompt] [SEP txt][text] [SEP tgt]; the manner level rides on the SEP tgt (sep = 2 + level).
+    tokens: rows [n, 1 + P] (BPE id + the word's phonemes)."""
+    w = tokens.shape[1]
+
+    def off(n):  # text input of n non-text positions
+        z = np.zeros((n, w), np.int64)
+        z[:, 0] = -1
+        return z
+
+    inp, txt, typ, sep = [], [], [], []
+
+    def put_sep(t):
+        inp.append(np.full((1, K), BOS, np.int64))
+        txt.append(off(1))
+        typ.append(np.full(1, t, np.int64))
+        sep.append(np.ones(1, bool))
+
+    put_sep(T_PRM)
+    d = piece(prm)
+    inp.append(d)
+    txt.append(off(len(d)))
+    typ.append(np.full(len(d), T_PRM, np.int64))
+    sep.append(np.zeros(len(d), bool))
+    put_sep(T_TXT)
+    inp.append(np.full((len(tokens), K), BOS, np.int64))
+    txt.append(tokens.astype(np.int64))
+    typ.append(np.full(len(tokens), T_TXT, np.int64))
+    sep.append(np.zeros(len(tokens), bool))
+    put_sep(T_TGT)
+    out = [np.concatenate(x) for x in (inp, txt, typ, sep)]
+    if level is not None:
+        out[3] = out[3].astype(np.int64)
+        out[3][-1] = 2 + int(level)
+    return out
+
+
+class Caesura:
+    def __init__(self, model: S2, vocab: int, phon: int, norm: bool, levels: int, device: torch.device):
+        from transformers import AutoTokenizer, MimiModel
+
+        self.model, self.phon, self.norm, self.levels, self.dev = model, phon, norm, levels, device
+        self.tok = AutoTokenizer.from_pretrained(TOKENIZER)
+        if len(self.tok) != vocab:
+            raise ValueError(f"tokenizer {len(self.tok)} != checkpoint vocab {vocab}")
+        self.mimi = MimiModel.from_pretrained(MIMI, revision=MIMI_REV, num_quantizers=K).to(device).eval()
+        self.sil = (torch.as_tensor(json.loads(SILENCE.read_text())["codes"]), PAUSE_RUN)
+        self.voice = None
+
+    @classmethod
+    def from_checkpoint(cls, path, voice=None, device: str | None = None) -> "Caesura":
+        dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        ck = torch.load(path, map_location="cpu", weights_only=False)
+        phon, levels = int(ck.get("phon", 0)), int(ck.get("levels", 0))
+        model = S2(Cfg(**ck["cfg"]), ck["vocab"], phon, levels)
+        model.load_state_dict(ck["model"])
+        self = cls(model.to(dev).eval(), ck["vocab"], phon, bool(ck.get("norm", 0)), levels, dev)
+        if voice is not None:
+            self.set_voice(voice)
+        return self
+
+    def set_voice(self, voice, max_sec: float = 10.0) -> None:
+        """The voice prompt: a WAV path or 24 kHz mono float samples; the last max_sec seconds are used."""
+        y = read_wav(voice) if isinstance(voice, (str, Path)) else np.asarray(voice, np.float32)
+        self.voice = self.encode(y[-int(max_sec * SR):])
+
+    def text_input(self, text: str) -> np.ndarray:
+        from .phon import text_rows
+
+        if self.norm:
+            text = norm_text(text)
+        return text_rows(self.tok, text, 96)
+
+    @torch.no_grad()
+    def encode(self, y: np.ndarray) -> np.ndarray:
+        """24 kHz mono float -> raw Mimi codes [n, K], peak-normalised to -1 dBFS."""
+        y = np.asarray(y, np.float32)
+        y = y - y.mean()
+        pk = float(np.abs(y).max()) if len(y) else 0.0
+        if pk < 1e-3:
+            raise ValueError("the voice clip is silent")
+        x = torch.as_tensor(y / pk * 0.89, device=self.dev)[None, None]
+        return self.mimi.encode(x, num_quantizers=K).audio_codes[0].T.long().cpu().numpy()
+
+    @torch.no_grad()
+    def decode(self, x: np.ndarray) -> np.ndarray:
+        if len(x) == 0:
+            return np.zeros(0, np.float32)
+        c = torch.as_tensor(np.asarray(x, np.int64), device=self.dev).clamp(0, 2047).T[None]
+        return self.mimi.decode(c).audio_values[0, 0].float().cpu().numpy()
+
+    @torch.no_grad()
+    def say(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
+            topk: int = 250, seed: int | None = None) -> np.ndarray:
+        """Text -> 24 kHz mono float audio. level: 0 calm, 1 lively, 2 very lively, None unconditioned.
+        strength: guidance on the level (1 off; 2-3 steer harder at twice the compute per step).
+        Long texts are spoken in pieces of <= 25 words at sentence boundaries, each continuing the previous one's
+        audio, so intonation runs on across the boundary."""
+        if self.voice is None:
+            raise ValueError("no voice: pass voice= to from_checkpoint or call set_voice")
+        if not self.levels:  # a checkpoint without manner levels: the level is ignored
+            level = None
+        if level is not None and not 0 <= level < self.levels:
+            raise ValueError(f"level: 0..{self.levels - 1}")
+        text = clean_text(text)
+        g = float(strength) if level is not None else 1.0
+        prm = self.voice
+        base = len(build_prefix(prm, self.text_input("a"))[0]) - 1
+        max_words = int(min(25, max(12, (LEN - 1 - base) / (1.4 + 6.9))))
+        parts = chunks(text, max_words)
+        if not parts:
+            raise ValueError("empty text")
+        cap_all = int(max_words * 60 / 175 * FPS * 1.6) + 25
+        if seed is not None:
+            torch.manual_seed(seed)
+        segs, prev_part, prev_codes = [], None, None
+        for part in parts:
+            words = len(part.split())
+            est = min(cap_all, int(words * 60 / 175 * FPS * 1.6) + 25)
+            need = int(words * 60 / 175 * FPS * 1.3) + 15
+            plan = None
+            if prev_codes is not None and len(self.text_input(prev_part)) + len(self.text_input(part)) <= 94:
+                pi = build_prefix(prm, self.text_input(prev_part + " " + part), level)
+                room = LEN - len(pi[0]) - len(prev_codes) - 1
+                if room >= need:
+                    plan = (pi, min(est, room), prev_codes)
+            if plan is None:
+                pi = build_prefix(prm, self.text_input(part), level)
+                mf = min(est, LEN - len(pi[0]) - 1)
+                if mf < 12:
+                    raise ValueError("the voice clip is too long for the model's window: use a shorter clip")
+                plan = (pi, mf, None)
+            pi, mf, tgt = plan
+            gs = self.model.generate_n(*[torch.from_numpy(z[None]).to(self.dev) for z in pi], max_frames=mf,
+                                       temp=temperature, topk=topk, n=1, sil=self.sil, lvl_guide=g,
+                                       tgt=None if tgt is None else torch.from_numpy(tgt).to(self.dev))
+            g0 = gs[0].cpu().numpy()
+            if tgt is None:
+                new = g0
+                segs.append(g0)
+            else:  # g0 = previous frames (the last one's books 1.. drawn again) + new frames
+                m = len(tgt)
+                new = g0[m:]
+                segs[-1] = np.concatenate([segs[-1][: len(segs[-1]) - 1], g0[m - 1:]])
+            prev_part, prev_codes = part, (new if len(new) and len(new) < mf else None)
+        out = []
+        for k, sg in enumerate(segs):
+            if k:
+                out.append(np.zeros(int(0.25 * SR), np.float32))
+            out.append(self.decode(sg))
+        return np.concatenate(out)
+
+    @staticmethod
+    def save(audio: np.ndarray, path) -> None:
+        with wave.open(str(path), "wb") as f:
+            f.setnchannels(1)
+            f.setsampwidth(2)
+            f.setframerate(SR)
+            f.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())

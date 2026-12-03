@@ -1,0 +1,9 @@
+Caesura
+Copyright 2026 Manifestro
+
+This product includes software developed at Manifestro.
+
+It uses, at run time and without bundling them:
+- Mimi audio codec by Kyutai (kyutai/mimi on Hugging Face), CC-BY-4.0
+- GPT-2 tokenizer by OpenAI (openai-community/gpt2), MIT
+- g2p_en (Apache-2.0) and the CMU Pronouncing Dictionary via NLTK
