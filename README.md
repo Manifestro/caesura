@@ -103,7 +103,16 @@ A GPU is recommended: on one RTX PRO 6000, 16 s of speech take about 5.5 s to ge
 
 ## Weights
 
-The checkpoint and the reference voice will be published on Hugging Face. This repository contains the inference code.
+The checkpoint (~620M parameters) and the reference voice are on Hugging Face:
+[manifestro/caesura-0.6B](https://huggingface.co/manifestro/caesura-0.6B).
+
+```python
+from huggingface_hub import hf_hub_download
+from caesura import Caesura
+
+repo = "manifestro/caesura-0.6B"
+tts = Caesura.from_checkpoint(hf_hub_download(repo, "caesura.pt"), voice=hf_hub_download(repo, "voice.wav"))
+```
 
 ## Limitations
 
