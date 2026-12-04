@@ -10,6 +10,11 @@ Caesura places fillers, pauses and hesitations on its own, and lets you turn the
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 ![Model](https://img.shields.io/badge/model-~620M-green.svg)
 [![PyPI](https://img.shields.io/pypi/v/caesura-tts.svg)](https://pypi.org/project/caesura-tts/)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.05410-b31b1b.svg)](https://arxiv.org/abs/2612.05410)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97-caesura--0.6B-yellow.svg)](https://huggingface.co/manifestro/caesura-0.6B)
+[![Demo](https://img.shields.io/badge/demo-manifestro.io-purple.svg)](https://manifestro.io/models/caesura)
+
+**[Paper](https://arxiv.org/abs/2612.05410) · [Listen](https://manifestro.io/models/caesura) · [Weights](https://huggingface.co/manifestro/caesura-0.6B)**
 
 </div>
 
@@ -114,6 +119,9 @@ repo = "manifestro/caesura-0.6B"
 tts = Caesura.from_checkpoint(hf_hub_download(repo, "caesura.pt"), voice=hf_hub_download(repo, "voice.wav"))
 ```
 
+The text-free conversational pretrained model (515M parameters) the TTS starts from is at
+[manifestro/caesura-0.5B-pretrain](https://huggingface.co/manifestro/caesura-0.5B-pretrain).
+
 ## Limitations
 
 - English only.
@@ -128,11 +136,18 @@ Code: [Apache License 2.0](LICENSE). Caesura uses the Mimi codec by Kyutai and t
 
 ## Citation
 
+The method and the evaluation are described in
+[Learning to Speak Before Learning to Read: Conversational Speech Pretraining for Text-to-Speech](https://arxiv.org/abs/2612.05410).
+
 ```bibtex
-@misc{caesura2026,
-  title  = {Caesura: Text-to-Speech with Controllable Liveliness},
-  author = {Manifestro},
-  year   = {2026},
-  url    = {https://github.com/Manifestro/caesura}
+@misc{karl2026caesura,
+  title         = {Learning to Speak Before Learning to Read: Conversational Speech Pretraining for Text-to-Speech},
+  author        = {Karl, Bagzhan},
+  year          = {2026},
+  eprint        = {2612.05410},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CL},
+  doi           = {10.48550/arXiv.2612.05410},
+  url           = {https://arxiv.org/abs/2612.05410}
 }
 ```
