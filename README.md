@@ -6,7 +6,7 @@
 
 Caesura places fillers, pauses and hesitations on its own, and lets you turn the liveliness up or down with one dial.
 
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Manifestro/caesura/blob/main/LICENSE)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 ![Model](https://img.shields.io/badge/model-~620M-green.svg)
 [![PyPI](https://img.shields.io/pypi/v/caesura-tts.svg)](https://pypi.org/project/caesura-tts/)
@@ -131,8 +131,8 @@ The text-free conversational pretrained model (515M parameters) the TTS starts f
 
 ## License
 
-Code: [Apache License 2.0](LICENSE). Caesura uses the Mimi codec by Kyutai and the GPT-2 tokenizer at run time; see
-[NOTICE](NOTICE).
+Code: [Apache License 2.0](https://github.com/Manifestro/caesura/blob/main/LICENSE). Caesura uses the Mimi codec by Kyutai and the GPT-2 tokenizer at run time; see
+[NOTICE](https://github.com/Manifestro/caesura/blob/main/NOTICE).
 
 ## Citation
 

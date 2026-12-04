@@ -3,4 +3,4 @@
 from .engine import Caesura
 
 __all__ = ["Caesura"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"

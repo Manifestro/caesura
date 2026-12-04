@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "caesura-tts"
-version = "0.1.0"
+version = "0.1.1"
 description = "Text-to-speech that sounds like a person talking: fillers, pauses and liveliness on a dial."
 readme = "README.md"
 license = "Apache-2.0"
@@ -17,6 +17,12 @@ dependencies = [
   "g2p-en>=2.1",
   "inflect>=7",
 ]
+
+[project.urls]
+Homepage = "https://manifestro.io/models/caesura"
+Paper = "https://arxiv.org/abs/2612.05410"
+Source = "https://github.com/Manifestro/caesura"
+Weights = "https://huggingface.co/manifestro/caesura-0.6B"
 
 [project.scripts]
 caesura-say = "caesura.cli:main"
