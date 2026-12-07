@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "caesura-tts"
-version = "0.1.1"
+version = "0.2.0"
 description = "Text-to-speech that sounds like a person talking: fillers, pauses and liveliness on a dial."
 readme = "README.md"
 license = "Apache-2.0"
@@ -16,6 +16,8 @@ dependencies = [
   "nltk>=3.8",
   "g2p-en>=2.1",
   "inflect>=7",
+  "huggingface_hub>=0.24",
+  "safetensors>=0.4",
 ]
 
 [project.urls]

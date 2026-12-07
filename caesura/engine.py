@@ -1,12 +1,13 @@
-"""Caesura inference: text -> speech in one voice, with a manner level (0 calm, 1 lively, 2 very lively).
+"""Caesura inference: text -> speech in a voice, with a manner level (0 calm, 1 lively, 2 very lively).
 
     from caesura import Caesura
 
-    tts = Caesura.from_checkpoint("caesura.pt", voice="voice.wav")
-    audio = tts.say("Honestly, I didn't expect that at all.", level=1)
+    tts = Caesura.from_pretrained()  # weights from Hugging Face, voice "leo"
+    audio = tts.say("Honestly, I didn't expect that at all.", voice="nora", level=1)
     tts.save(audio, "out.wav")
 
-The voice is a 3-10 s clip of the target speaker (24 kHz mono 16-bit WAV); it is the model's voice prompt.
+A voice is a built-in name (caesura.voices()) or a 3-10 s clip of a speaker (24 kHz mono 16-bit WAV); it is the
+model's voice prompt.
 """
 
 import json
@@ -20,6 +21,7 @@ import torch
 from .pt_model import BOS, GAP, Cfg
 from .s2_model import S2, T_PRM, T_TGT, T_TXT
 from .text import clean_text, norm_text
+from .voices import DEFAULT, REPO, VOICES
 
 K = 8  # Mimi codebooks used
 FPS = 12.5  # Mimi frames per second
@@ -119,6 +121,18 @@ def build_prefix(prm: np.ndarray, tokens: np.ndarray, level: int | None = None):
     return out
 
 
+def _fetch(source: str, name: str, revision: str | None = None) -> str:
+    """A file of the weights repo: from a local folder, else downloaded from Hugging Face (cached)."""
+    local = Path(source) / name
+    if local.is_file():
+        return str(local)
+    if Path(source).is_dir():
+        raise FileNotFoundError(local)
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(source, name, revision=revision)
+
+
 class Caesura:
     def __init__(self, model: S2, vocab: int, phon: int, norm: bool, levels: int, device: torch.device):
         from transformers import AutoTokenizer, MimiModel
@@ -130,23 +144,58 @@ class Caesura:
         self.mimi = MimiModel.from_pretrained(MIMI, revision=MIMI_REV, num_quantizers=K).to(device).eval()
         self.sil = (torch.as_tensor(json.loads(SILENCE.read_text())["codes"]), PAUSE_RUN)
         self.voice = None
+        self.source, self.revision = None, None  # where built-in voices are read from (a repo id or a folder)
+        self._voices = {}
+
+    @classmethod
+    def from_pretrained(cls, repo: str = REPO, voice=DEFAULT, device: str | None = None,
+                        revision: str | None = None) -> "Caesura":
+        """Weights (model.safetensors + config.json) and built-in voices from a Hugging Face repo or a local folder.
+        voice: a built-in name, a WAV path, 24 kHz mono float samples, or None to set it later."""
+        from safetensors.torch import load_model
+
+        cfg = json.loads(Path(_fetch(repo, "config.json", revision)).read_text())
+        model = S2(Cfg(**cfg["arch"]), cfg["vocab"], cfg["phon"], cfg["levels"])
+        load_model(model, _fetch(repo, "model.safetensors", revision))
+        dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        self = cls(model.to(dev).eval(), cfg["vocab"], cfg["phon"], bool(cfg["norm"]), cfg["levels"], dev)
+        self.source, self.revision = repo, revision
+        if voice is not None:
+            self.set_voice(voice)
+        return self
 
     @classmethod
     def from_checkpoint(cls, path, voice=None, device: str | None = None) -> "Caesura":
+        """A training checkpoint (.pt, as in caesura-tts 0.1); built-in voice names are read from the default repo."""
         dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         ck = torch.load(path, map_location="cpu", weights_only=False)
         phon, levels = int(ck.get("phon", 0)), int(ck.get("levels", 0))
         model = S2(Cfg(**ck["cfg"]), ck["vocab"], phon, levels)
         model.load_state_dict(ck["model"])
         self = cls(model.to(dev).eval(), ck["vocab"], phon, bool(ck.get("norm", 0)), levels, dev)
+        self.source = REPO
         if voice is not None:
             self.set_voice(voice)
         return self
 
+    def prompt(self, voice, max_sec: float = 10.0) -> np.ndarray:
+        """A voice -> its prompt codes [n, K]: a built-in name, a WAV path, or 24 kHz mono float samples (the last
+        max_sec seconds are used)."""
+        if isinstance(voice, str) and voice in VOICES:
+            if voice not in self._voices:
+                codes = np.load(_fetch(self.source or REPO, f"voices/{voice}.npy", self.revision))
+                self._voices[voice] = np.asarray(codes, np.int64)
+            return self._voices[voice]
+        if isinstance(voice, (str, Path)):
+            if not Path(voice).is_file():
+                raise ValueError(f"voice {voice!r}: not a built-in voice ({', '.join(VOICES)}) and not a file")
+            voice = read_wav(voice)
+        y = np.asarray(voice, np.float32)
+        return self.encode(y[-int(max_sec * SR):])
+
     def set_voice(self, voice, max_sec: float = 10.0) -> None:
-        """The voice prompt: a WAV path or 24 kHz mono float samples; the last max_sec seconds are used."""
-        y = read_wav(voice) if isinstance(voice, (str, Path)) else np.asarray(voice, np.float32)
-        self.voice = self.encode(y[-int(max_sec * SR):])
+        """The default voice for say(): a built-in name, a WAV path, or 24 kHz mono float samples."""
+        self.voice = self.prompt(voice, max_sec)
 
     def text_input(self, text: str) -> np.ndarray:
         from .phon import text_rows
@@ -175,20 +224,21 @@ class Caesura:
 
     @torch.no_grad()
     def say(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
-            topk: int = 250, seed: int | None = None) -> np.ndarray:
-        """Text -> 24 kHz mono float audio. level: 0 calm, 1 lively, 2 very lively, None unconditioned.
+            topk: int = 250, seed: int | None = None, voice=None) -> np.ndarray:
+        """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the default voice).
+        level: 0 calm, 1 lively, 2 very lively, None unconditioned.
         strength: guidance on the level (1 off; 2-3 steer harder at twice the compute per step).
         Long texts are spoken in pieces of <= 25 words at sentence boundaries, each continuing the previous one's
         audio, so intonation runs on across the boundary."""
-        if self.voice is None:
-            raise ValueError("no voice: pass voice= to from_checkpoint or call set_voice")
+        prm = self.voice if voice is None else self.prompt(voice)
+        if prm is None:
+            raise ValueError(f"no voice: pass voice= (one of {', '.join(VOICES)}, or a WAV path)")
         if not self.levels:  # a checkpoint without manner levels: the level is ignored
             level = None
         if level is not None and not 0 <= level < self.levels:
             raise ValueError(f"level: 0..{self.levels - 1}")
         text = clean_text(text)
         g = float(strength) if level is not None else 1.0
-        prm = self.voice
         base = len(build_prefix(prm, self.text_input("a"))[0]) - 1
         max_words = int(min(25, max(12, (LEN - 1 - base) / (1.4 + 6.9))))
         parts = chunks(text, max_words)
