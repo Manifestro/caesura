@@ -223,7 +223,7 @@ class Caesura:
         return self.mimi.decode(c).audio_values[0, 0].float().cpu().numpy()
 
     @torch.no_grad()
-    def say(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
+    def say(self, text: str, level: int | None = 1, strength: float = 2.0, temperature: float = 0.8,
             topk: int = 250, seed: int | None = None, voice=None) -> np.ndarray:
         """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the default voice).
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.

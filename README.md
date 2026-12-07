@@ -26,15 +26,15 @@ itself — nothing is inserted by rules or by an LLM rewriting your text.
 
 You choose how lively the speech is:
 
-| Level | Sounds like | Inserted fillers / 100 words | WER |
-|---|---|---|---|
-| `0` calm | a clear, composed speaker | 0.1 | 0.053 |
-| `1` lively | everyday conversation | 2.4 | 0.043 |
-| `2` very lively | thinking out loud | 3.3 | 0.066 |
+| Level | Sounds like | Inserted fillers / 100 words | WER | UTMOS |
+|---|---|---|---|---|
+| `0` calm | a clear, composed speaker | 0.0 | 0.053 | 4.05 |
+| `1` lively | everyday conversation | 4.7 | 0.086 | 3.91 |
+| `2` very lively | thinking out loud | 11.3 | 0.070 | 3.88 |
 
-<sub>30 held-out texts, one voice, level guidance 3, temperature 0.8; fillers counted in a verbatim Whisper large-v3
-transcript beyond those written in the text; WER by Whisper large-v3. For reference, two commercial TTS systems
-insert 0 fillers on the same texts.</sub>
+<sub>30 held-out texts, voice `leo`, one take each, level guidance 2, temperature 0.8; fillers counted in a verbatim
+Whisper large-v3 transcript beyond those written in the text; WER by Whisper large-v3; UTMOS22. For reference, two
+commercial TTS systems insert 0 fillers on the same texts.</sub>
 
 ## Architecture
 
@@ -81,22 +81,36 @@ pip install caesura-tts
 ```python
 from caesura import Caesura
 
-tts = Caesura.from_checkpoint("caesura.pt", voice="voice.wav")  # voice: 3-10 s, 24 kHz mono WAV
+tts = Caesura.from_pretrained()  # downloads the weights from Hugging Face once
 
-audio = tts.say("Honestly, I didn't expect that at all. But you know what, it kind of makes sense.", level=1)
-tts.save(audio, "out.wav")
+audio = tts.say("Honestly, I didn't expect that at all. But you know what, it kind of makes sense.", voice="nora")
+tts.save(audio, "out.wav")  # 24 kHz mono
 ```
 
 From the command line:
 
 ```bash
-caesura-say "So here's the thing about deadlines." --ckpt caesura.pt --voice voice.wav --level 2 -o out.wav
+caesura-say "So here's the thing about deadlines." --voice arthur --level 2 -o out.wav
 ```
+
+### Voices
+
+| Voice | |
+|---|---|
+| `leo` | male, the default |
+| `arthur` | male |
+| `ivy` | female |
+| `nora` | female |
+
+`caesura.voices()` and `caesura-say --list-voices` list them. Set a default with `Caesura.from_pretrained(voice="ivy")`
+or pick one per call with `say(..., voice="ivy")`. Any 3–10 s clip (24 kHz mono 16-bit WAV) works too:
+`voice="my_voice.wav"`; the built-in voices sound best.
 
 | Argument | Default | Meaning |
 |---|---|---|
+| `voice` | `leo` | a built-in voice or a WAV path |
 | `level` | `1` | `0` calm, `1` lively, `2` very lively, `None` unconditioned |
-| `strength` | `3.0` | guidance on the level; `1` turns it off, `2`–`3` steer harder at twice the compute |
+| `strength` | `2.0` | guidance on the level; `1` turns it off, higher steers harder at twice the compute |
 | `temperature` | `0.8` | sampling temperature |
 | `seed` | `None` | fix it to get the same take again |
 
@@ -108,16 +122,9 @@ A GPU is recommended: on one RTX PRO 6000, 16 s of speech take about 5.5 s to ge
 
 ## Weights
 
-The checkpoint (~620M parameters) and the reference voice are on Hugging Face:
-[manifestro/caesura-0.6B](https://huggingface.co/manifestro/caesura-0.6B).
-
-```python
-from huggingface_hub import hf_hub_download
-from caesura import Caesura
-
-repo = "manifestro/caesura-0.6B"
-tts = Caesura.from_checkpoint(hf_hub_download(repo, "caesura.pt"), voice=hf_hub_download(repo, "voice.wav"))
-```
+The weights (~620M parameters, `model.safetensors` + `config.json`) and the built-in voices are on Hugging Face:
+[manifestro/caesura-0.6B](https://huggingface.co/manifestro/caesura-0.6B). `from_pretrained` fetches them; pass a
+local folder with the same files to run offline.
 
 The text-free conversational pretrained model (515M parameters) the TTS starts from is at
 [manifestro/caesura-0.5B-pretrain](https://huggingface.co/manifestro/caesura-0.5B-pretrain).
@@ -125,7 +132,7 @@ The text-free conversational pretrained model (515M parameters) the TTS starts f
 ## Limitations
 
 - English only.
-- One voice per checkpoint works best; zero-shot voice cloning is not part of this release.
+- The built-in voices work best; zero-shot voice cloning is not part of this release.
 - Liveliness comes mostly from fillers and pauses; pitch and tempo vary less than in real speech.
 - Rare proper names are still the main source of errors.
 

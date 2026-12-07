@@ -12,7 +12,7 @@ def main() -> None:
     ap.add_argument("--voice", default=DEFAULT, help=f"a built-in voice ({names}) or a 3-10 s 24 kHz mono WAV")
     ap.add_argument("--list-voices", action="store_true", help="print the built-in voices and exit")
     ap.add_argument("--level", default="1", choices=["0", "1", "2", "none"], help="0 calm, 1 lively, 2 very lively")
-    ap.add_argument("--strength", type=float, default=3.0, help="guidance on the level (1 = off)")
+    ap.add_argument("--strength", type=float, default=2.0, help="guidance on the level (1 = off)")
     ap.add_argument("--temperature", type=float, default=0.8)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--model", default=REPO, help="Hugging Face repo or local folder with model.safetensors")
