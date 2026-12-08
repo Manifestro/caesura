@@ -153,7 +153,8 @@ class S2(nn.Module):
     @torch.no_grad()
     def generate_n(self, inp, txt, typ, sep, max_frames: int, temp: float = 0.8, topk: int = 250, tgt=None,
                    n: int = 1, use_cache: bool = True, sil=None, lvl_guide: float = 1.0,
-                   alt=None, alt_guide: float = 1.0):
+                   alt=None, alt_guide: float = 1.0, depth_temp: float | None = None, depth_topk: int | None = None,
+                   end_hold: int = 0):
         """One prefix (batch 1) ending with the SEP tgt position -> n takes sampled side by side (one batch), each
         raw target codes [f, K] (f <= max_frames new frames). tgt: raw codes [m, K] of the target's start, already
         spoken (continuation: the text covers them and what follows); they are fed in delayed form and returned in
@@ -169,7 +170,11 @@ class S2(nn.Module):
         alt: (inp, txt, typ, sep) of another prefix (batch 1, e.g. the same text without the voice prompt, which
         prompt dropout trained) with alt_guide: a second stream with its own cache sees the same new rows, and the
         draw is from alt + alt_guide * (this - alt). Both together (the alt prefix carries the same level): draw from
-        c + (lvl_guide - 1) * (c - uncond) + (alt_guide - 1) * (c - alt), c the conditional."""
+        c + (lvl_guide - 1) * (c - uncond) + (alt_guide - 1) * (c - alt), c the conditional.
+        depth_temp / depth_topk: sampling of books 1.. (the acoustic detail) apart from book 0; None: temp / topk.
+        A cooler draw there removes most sudden high, metallic syllables (CS-62).
+        end_hold: each take refuses END the first end_hold times it draws it (draws again without END), so a last
+        word is finished before the take stops (CS-62: last word spoken 87% -> 99%)."""
         k = self.c.books
         dev = inp.device
         rows = []
@@ -226,14 +231,18 @@ class S2(nn.Module):
             lg = lg.float()
             return lg[n:] + lvl_guide * (lg[:n] - lg[n:])
 
-        def draw(logits, ban=None):
-            logits = logits.float() / max(temp, 1e-5)
+        def draw(logits, ban=None, t=None, kk=None):
+            t = temp if t is None else t
+            kk = topk if kk is None else kk
+            logits = logits.float() / max(t, 1e-5)
             if ban is not None:  # ban [n, V] bool: codes this take may not draw now
                 logits = logits.masked_fill(ban, -float("inf"))
-            if topk:
-                v, _ = logits.topk(topk, -1)
+            if kk:
+                v, _ = logits.topk(kk, -1)
                 logits = logits.masked_fill(logits < v[..., -1:], -float("inf"))
             return torch.multinomial(logits.softmax(-1), 1)[:, 0]
+
+        held = torch.zeros(n, dtype=torch.long, device=dev)  # END draws refused so far, per take
 
         cache = [] if use_cache else None
         x_in, pos = (inp, txt, typ, sep), 0
@@ -256,6 +265,14 @@ class S2(nn.Module):
                 if sil is not None:
                     ban = (run >= sil[1])[:, None] & sil_set[None, : lg0.shape[-1]]
                 row[:, 0] = draw(lg0, ban)
+                if end_hold:
+                    again = (row[:, 0] == GAP) & (held < end_hold)
+                    if bool(again.any()):  # refuse END for these takes once more: draw again without it
+                        held += again.long()
+                        b = torch.zeros_like(lg0, dtype=torch.bool)
+                        b[:, GAP] = True
+                        redo = draw(lg0, b if ban is None else (ban | b))
+                        row[:, 0] = torch.where(again, redo, row[:, 0])
                 if sil is not None:
                     run = torch.where(sil_set[row[:, 0].clamp_max(len(sil_set) - 1)], run + 1, torch.zeros_like(run))
                 if r > 0:
@@ -264,7 +281,8 @@ class S2(nn.Module):
                         la = self.pt.depth(h_a, prev)[:, j] if two else None  # the alt stream: n takes
                         if guide:
                             prev = torch.cat([prev, prev])
-                        row[:, j + 1] = draw(mix(self.pt.depth(h, prev)[:, j], la)).clamp_max(GAP - 1)
+                        row[:, j + 1] = draw(mix(self.pt.depth(h, prev)[:, j], la), None, depth_temp,
+                                             depth_topk).clamp_max(GAP - 1)
             rows.append(row)
             ended = (row[:, 0] == GAP).cpu() & (last < 0)
             last[ended] = len(rows) - 1

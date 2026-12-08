@@ -235,12 +235,16 @@ class Caesura:
 
     @torch.no_grad()
     def say(self, text: str, level: int | None = 1, strength: float = 2.0, temperature: float = 0.8,
-            topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None) -> np.ndarray:
+            topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
+            detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3) -> np.ndarray:
         """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the default voice).
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.
         strength: guidance on the level (1 off; 2-3 steer harder at twice the compute per step).
         text_strength: guidance on the text (fewer dropped or misread words; 1 off; None: the weights' default, 2
         for weights trained for it). Adds a second stream: about 1.5x the compute per step.
+        detail_temperature / detail_topk: sampling of the acoustic detail (Mimi books 1..7) apart from the content;
+        a cooler draw avoids sudden high, metallic syllables (None: temperature / topk).
+        end_hold: refuse the end of speech this many times before stopping, so the last word is finished (0: off).
         Long texts are spoken in pieces of <= 25 words at sentence boundaries, each continuing the previous one's
         audio, so intonation runs on across the boundary."""
         prm = self.voice if voice is None else self.prompt(voice)
@@ -283,7 +287,8 @@ class Caesura:
                 alt = [torch.from_numpy(z[None]).to(self.dev) for z in build_prefix(prm, pi[1][:0], level)]
             gs = self.model.generate_n(*[torch.from_numpy(z[None]).to(self.dev) for z in pi], max_frames=mf,
                                        temp=temperature, topk=topk, n=1, sil=self.sil, lvl_guide=g,
-                                       alt=alt, alt_guide=tg,
+                                       alt=alt, alt_guide=tg, depth_temp=detail_temperature,
+                                       depth_topk=detail_topk, end_hold=int(end_hold),
                                        tgt=None if tgt is None else torch.from_numpy(tgt).to(self.dev))
             g0 = gs[0].cpu().numpy()
             if tgt is None:

@@ -16,6 +16,9 @@ def main() -> None:
     ap.add_argument("--text-strength", type=float, default=None,
                     help="guidance on the text (1 = off; default: the weights' own, 2 for 0.3 weights)")
     ap.add_argument("--temperature", type=float, default=0.8)
+    ap.add_argument("--detail-temperature", type=float, default=0.5,
+                    help="sampling temperature of the acoustic detail (lower: fewer metallic syllables)")
+    ap.add_argument("--end-hold", type=int, default=3, help="refuse the end of speech N times (0: off)")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--model", default=REPO, help="Hugging Face repo or local folder with model.safetensors")
     ap.add_argument("--ckpt", default=None, help="a .pt checkpoint instead of --model")
@@ -36,7 +39,8 @@ def main() -> None:
         tts = Caesura.from_pretrained(a.model, voice=a.voice, device=a.device)
     level = None if a.level == "none" else int(a.level)
     audio = tts.say(a.text, level=level, strength=a.strength, temperature=a.temperature, seed=a.seed,
-                    text_strength=a.text_strength)
+                    text_strength=a.text_strength, detail_temperature=a.detail_temperature,
+                    end_hold=a.end_hold)
     Caesura.save(audio, a.out)
     print(a.out)
 
