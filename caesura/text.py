@@ -48,8 +48,41 @@ def norm_text(t: str) -> str:
             t = _norm_ord(t)
         except Exception:
             pass
+        t = _norm_dates(t)
         t = re.sub(n_re, num, t)
     return " ".join(t.lower().split())
+
+
+_MONTHS = ("january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr"
+           "|jun|jul|aug|sep|sept|oct|nov|dec")
+
+
+def _w(n: int) -> str:
+    return _INFLECT.number_to_words(n, andword="").replace("-", " ").replace(",", "")
+
+
+def _year(y: int) -> str:
+    if 2000 <= y <= 2009:
+        return _w(y)
+    hi, lo = divmod(y, 100)
+    if lo == 0:
+        return _w(hi) + " hundred"
+    return _w(hi) + (" oh " if lo < 10 else " ") + _w(lo)
+
+
+def _norm_dates(t: str) -> str:
+    """Times, years and dates as people say them: "9:07" -> "nine oh seven", "1998" -> "nineteen ninety eight",
+    "March 14" -> "march fourteenth" (before, "9:07" became "nine : seven")."""
+    def clock(m):
+        h, mi = int(m.group(1)), int(m.group(2))
+        if h > 24 or mi > 59:
+            return m.group(0)
+        return " " + _w(h) + (" o'clock" if mi == 0 else (" oh " + _w(mi) if mi < 10 else " " + _w(mi))) + " "
+
+    t = re.sub(r"\b(\d{1,2}):(\d{2})\b", clock, t)
+    t = re.sub(r"\b(" + _MONTHS + r")\.?\s+(\d{1,2})\b(?!:)", lambda m: m.group(1) + " " + _INFLECT.number_to_words(
+        _INFLECT.ordinal(int(m.group(2))), andword="").replace("-", " "), t, flags=re.I)
+    return re.sub(r"(?<![\d,.$])\b(1[1-9]\d\d|20\d\d)\b(?!,\d|\.\d)", lambda m: " " + _year(int(m.group(1))) + " ", t)
 
 
 def _norm_ord(t: str) -> str:

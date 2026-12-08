@@ -134,10 +134,12 @@ def _fetch(source: str, name: str, revision: str | None = None) -> str:
 
 
 class Caesura:
-    def __init__(self, model: S2, vocab: int, phon: int, norm: bool, levels: int, device: torch.device):
+    def __init__(self, model: S2, vocab: int, phon: int, norm: bool, levels: int, device: torch.device,
+                 text_guide: float = 1.0):
         from transformers import AutoTokenizer, MimiModel
 
         self.model, self.phon, self.norm, self.levels, self.dev = model, phon, norm, levels, device
+        self.text_guide = float(text_guide)  # default text guidance (weights trained with text dropout: 2)
         self.tok = AutoTokenizer.from_pretrained(TOKENIZER)
         if len(self.tok) != vocab:
             raise ValueError(f"tokenizer {len(self.tok)} != checkpoint vocab {vocab}")
@@ -158,21 +160,23 @@ class Caesura:
         model = S2(Cfg(**cfg["arch"]), cfg["vocab"], cfg["phon"], cfg["levels"])
         load_model(model, _fetch(repo, "model.safetensors", revision))
         dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        self = cls(model.to(dev).eval(), cfg["vocab"], cfg["phon"], bool(cfg["norm"]), cfg["levels"], dev)
+        self = cls(model.to(dev).eval(), cfg["vocab"], cfg["phon"], bool(cfg["norm"]), cfg["levels"], dev,
+                   float(cfg.get("text_guide", 1.0)))
         self.source, self.revision = repo, revision
         if voice is not None:
             self.set_voice(voice)
         return self
 
     @classmethod
-    def from_checkpoint(cls, path, voice=None, device: str | None = None) -> "Caesura":
-        """A training checkpoint (.pt, as in caesura-tts 0.1); built-in voice names are read from the default repo."""
+    def from_checkpoint(cls, path, voice=None, device: str | None = None, text_guide: float = 1.0) -> "Caesura":
+        """A training checkpoint (.pt, as in caesura-tts 0.1); built-in voice names are read from the default repo.
+        text_guide: the default text guidance (2 for checkpoints trained with text dropout, 1 = off otherwise)."""
         dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         ck = torch.load(path, map_location="cpu", weights_only=False)
         phon, levels = int(ck.get("phon", 0)), int(ck.get("levels", 0))
         model = S2(Cfg(**ck["cfg"]), ck["vocab"], phon, levels)
         model.load_state_dict(ck["model"])
-        self = cls(model.to(dev).eval(), ck["vocab"], phon, bool(ck.get("norm", 0)), levels, dev)
+        self = cls(model.to(dev).eval(), ck["vocab"], phon, bool(ck.get("norm", 0)), levels, dev, text_guide)
         self.source = REPO
         if voice is not None:
             self.set_voice(voice)
@@ -196,6 +200,13 @@ class Caesura:
     def set_voice(self, voice, max_sec: float = 10.0) -> None:
         """The default voice for say(): a built-in name, a WAV path, or 24 kHz mono float samples."""
         self.voice = self.prompt(voice, max_sec)
+
+    def speech_sec(self, text: str) -> float:
+        """Seconds a piece needs: 175 spoken words/min or 11 letters/s, whichever is longer ("18,450" is one written
+        word and five spoken ones), on the normalised text."""
+        if self.norm:
+            text = norm_text(text)
+        return max(len(text.split()) * 60 / 175, len(re.sub(r"[^A-Za-z]", "", text)) / 11.0)
 
     def text_input(self, text: str) -> np.ndarray:
         from .phon import text_rows
@@ -224,10 +235,12 @@ class Caesura:
 
     @torch.no_grad()
     def say(self, text: str, level: int | None = 1, strength: float = 2.0, temperature: float = 0.8,
-            topk: int = 250, seed: int | None = None, voice=None) -> np.ndarray:
+            topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None) -> np.ndarray:
         """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the default voice).
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.
         strength: guidance on the level (1 off; 2-3 steer harder at twice the compute per step).
+        text_strength: guidance on the text (fewer dropped or misread words; 1 off; None: the weights' default, 2
+        for weights trained for it). Adds a second stream: about 1.5x the compute per step.
         Long texts are spoken in pieces of <= 25 words at sentence boundaries, each continuing the previous one's
         audio, so intonation runs on across the boundary."""
         prm = self.voice if voice is None else self.prompt(voice)
@@ -239,19 +252,19 @@ class Caesura:
             raise ValueError(f"level: 0..{self.levels - 1}")
         text = clean_text(text)
         g = float(strength) if level is not None else 1.0
+        tg = self.text_guide if text_strength is None else float(text_strength)
         base = len(build_prefix(prm, self.text_input("a"))[0]) - 1
         max_words = int(min(25, max(12, (LEN - 1 - base) / (1.4 + 6.9))))
         parts = chunks(text, max_words)
         if not parts:
             raise ValueError("empty text")
-        cap_all = int(max_words * 60 / 175 * FPS * 1.6) + 25
         if seed is not None:
             torch.manual_seed(seed)
         segs, prev_part, prev_codes = [], None, None
         for part in parts:
-            words = len(part.split())
-            est = min(cap_all, int(words * 60 / 175 * FPS * 1.6) + 25)
-            need = int(words * 60 / 175 * FPS * 1.3) + 15
+            sec = self.speech_sec(part)
+            est = int(sec * FPS * 1.6) + 25
+            need = int(sec * FPS * 1.3) + 15
             plan = None
             if prev_codes is not None and len(self.text_input(prev_part)) + len(self.text_input(part)) <= 94:
                 pi = build_prefix(prm, self.text_input(prev_part + " " + part), level)
@@ -265,8 +278,12 @@ class Caesura:
                     raise ValueError("the voice clip is too long for the model's window: use a shorter clip")
                 plan = (pi, mf, None)
             pi, mf, tgt = plan
+            alt = None
+            if tg != 1.0:  # the same prefix without the text rows (SEP txt kept): what text dropout trained
+                alt = [torch.from_numpy(z[None]).to(self.dev) for z in build_prefix(prm, pi[1][:0], level)]
             gs = self.model.generate_n(*[torch.from_numpy(z[None]).to(self.dev) for z in pi], max_frames=mf,
                                        temp=temperature, topk=topk, n=1, sil=self.sil, lvl_guide=g,
+                                       alt=alt, alt_guide=tg,
                                        tgt=None if tgt is None else torch.from_numpy(tgt).to(self.dev))
             g0 = gs[0].cpu().numpy()
             if tgt is None:

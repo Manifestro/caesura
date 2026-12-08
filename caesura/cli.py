@@ -13,6 +13,8 @@ def main() -> None:
     ap.add_argument("--list-voices", action="store_true", help="print the built-in voices and exit")
     ap.add_argument("--level", default="1", choices=["0", "1", "2", "none"], help="0 calm, 1 lively, 2 very lively")
     ap.add_argument("--strength", type=float, default=2.0, help="guidance on the level (1 = off)")
+    ap.add_argument("--text-strength", type=float, default=None,
+                    help="guidance on the text (1 = off; default: the weights' own, 2 for 0.3 weights)")
     ap.add_argument("--temperature", type=float, default=0.8)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--model", default=REPO, help="Hugging Face repo or local folder with model.safetensors")
@@ -33,7 +35,8 @@ def main() -> None:
     else:
         tts = Caesura.from_pretrained(a.model, voice=a.voice, device=a.device)
     level = None if a.level == "none" else int(a.level)
-    audio = tts.say(a.text, level=level, strength=a.strength, temperature=a.temperature, seed=a.seed)
+    audio = tts.say(a.text, level=level, strength=a.strength, temperature=a.temperature, seed=a.seed,
+                    text_strength=a.text_strength)
     Caesura.save(audio, a.out)
     print(a.out)
 
