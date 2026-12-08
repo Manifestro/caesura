@@ -247,6 +247,100 @@ class Caesura:
         end_hold: refuse the end of speech this many times before stopping, so the last word is finished (0: off).
         Long texts are spoken in pieces of <= 25 words at sentence boundaries, each continuing the previous one's
         audio, so intonation runs on across the boundary."""
+        segs = self._segments(text, level, strength, temperature, topk, seed, voice, text_strength,
+                              detail_temperature, detail_topk, end_hold)
+        out = []
+        for k, sg in enumerate(segs):
+            if k:
+                out.append(np.zeros(int(0.25 * SR), np.float32))
+            out.append(self.decode(sg))
+        return np.concatenate(out)
+
+    def stream(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
+               topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
+               detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3,
+               chunk_frames: int = 6, first_frames: int = 3, context_frames: int = 50):
+        """say() as it is generated: yields 24 kHz mono float chunks, the first after first_frames frames (240 ms
+        of audio), then every chunk_frames frames (480 ms). The same draws as say() with the same seed; each chunk is
+        decoded with context_frames frames of the audio before it, so the joined chunks match say() to decoding
+        precision. Generation runs in a worker thread; leaving the loop early stops it at the next frame."""
+        import queue
+        import threading
+
+        q: queue.Queue = queue.Queue()
+        stop = threading.Event()
+
+        class _Stop(Exception):
+            pass
+
+        def on_row(row):
+            if stop.is_set():
+                raise _Stop
+            q.put(("row", row.cpu().numpy()))
+
+        def work():
+            try:
+                with torch.no_grad():  # grad mode is per thread
+                    self._segments(text, level, strength, temperature, topk, seed, voice, text_strength,
+                                   detail_temperature, detail_topk, end_hold,
+                                   on_piece=lambda cont: q.put(("piece", cont)), on_row=on_row)
+                q.put(("end",))
+            except _Stop:
+                pass
+            except BaseException as e:  # noqa: BLE001 - handed to the consumer
+                q.put(("err", e))
+
+        th = threading.Thread(target=work, daemon=True)
+        seg: list = []  # raw frames [K] of the current segment
+        done = 0  # frames of seg already sent
+        b0 = None  # book 0 of the row before: its frame is complete once the next row brings books 1..
+        first = True
+
+        def audio(upto):  # seg frames [done, upto) as audio, decoded with context before them
+            nonlocal done
+            a = max(0, done - context_frames)
+            y = self.decode(np.stack(seg[a:upto]))
+            spf = len(y) // (upto - a)
+            y = y[(done - a) * spf:]
+            done = upto
+            return y
+
+        th.start()
+        try:
+            while True:
+                ev = q.get()
+                if ev[0] == "err":
+                    raise ev[1]
+                if ev[0] == "end":
+                    if len(seg) > done:
+                        yield audio(len(seg))
+                    return
+                if ev[0] == "piece":
+                    if ev[1]:  # a continuation: the segment's last frame (held back) gets its books 1.. again
+                        b0 = int(seg.pop()[0])
+                    else:
+                        if len(seg) > done:
+                            yield audio(len(seg))
+                        if seg:
+                            yield np.zeros(int(0.25 * SR), np.float32)
+                        seg, done, b0 = [], 0, None
+                    continue
+                row = ev[1]
+                if b0 is not None:
+                    fr = row.copy()
+                    fr[0] = min(b0, GAP - 1)
+                    seg.append(fr)
+                b0 = None if int(row[0]) == GAP else int(row[0])
+                if len(seg) - 1 - done >= (first_frames if first else chunk_frames):  # the last frame is held
+                    first = False
+                    yield audio(len(seg) - 1)
+        finally:
+            stop.set()
+
+    def _segments(self, text, level, strength, temperature, topk, seed, voice, text_strength, detail_temperature,
+                  detail_topk, end_hold, on_piece=None, on_row=None) -> list:
+        """say()'s generation: raw codes [f, K] per segment (a fresh piece starts a segment, a continuation extends
+        the last one). on_piece(continuation: bool) before each piece, on_row(row [K]) after each drawn row."""
         prm = self.voice if voice is None else self.prompt(voice)
         if prm is None:
             raise ValueError(f"no voice: pass voice= (one of {', '.join(VOICES)}, or a WAV path)")
@@ -282,6 +376,8 @@ class Caesura:
                     raise ValueError("the voice clip is too long for the model's window: use a shorter clip")
                 plan = (pi, mf, None)
             pi, mf, tgt = plan
+            if on_piece is not None:
+                on_piece(tgt is not None)
             alt = None
             if tg != 1.0:  # the same prefix without the text rows (SEP txt kept): what text dropout trained
                 alt = [torch.from_numpy(z[None]).to(self.dev) for z in build_prefix(prm, pi[1][:0], level)]
@@ -289,6 +385,7 @@ class Caesura:
                                        temp=temperature, topk=topk, n=1, sil=self.sil, lvl_guide=g,
                                        alt=alt, alt_guide=tg, depth_temp=detail_temperature,
                                        depth_topk=detail_topk, end_hold=int(end_hold),
+                                       on_row=None if on_row is None else (lambda r_: on_row(r_[0])),
                                        tgt=None if tgt is None else torch.from_numpy(tgt).to(self.dev))
             g0 = gs[0].cpu().numpy()
             if tgt is None:
@@ -299,12 +396,7 @@ class Caesura:
                 new = g0[m:]
                 segs[-1] = np.concatenate([segs[-1][: len(segs[-1]) - 1], g0[m - 1:]])
             prev_part, prev_codes = part, (new if len(new) and len(new) < mf else None)
-        out = []
-        for k, sg in enumerate(segs):
-            if k:
-                out.append(np.zeros(int(0.25 * SR), np.float32))
-            out.append(self.decode(sg))
-        return np.concatenate(out)
+        return segs
 
     @staticmethod
     def save(audio: np.ndarray, path) -> None:

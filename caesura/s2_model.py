@@ -155,7 +155,7 @@ class S2(nn.Module):
     def generate_n(self, inp, txt, typ, sep, max_frames: int, temp: float = 0.8, topk: int = 250, tgt=None,
                    n: int = 1, use_cache: bool = True, sil=None, lvl_guide: float = 1.0,
                    alt=None, alt_guide: float = 1.0, depth_temp: float | None = None, depth_topk: int | None = None,
-                   end_hold: int = 0, fuse: bool = True):
+                   end_hold: int = 0, fuse: bool = True, on_row=None):
         """One prefix (batch 1) ending with the SEP tgt position -> n takes sampled side by side (one batch), each
         raw target codes [f, K] (f <= max_frames new frames). tgt: raw codes [m, K] of the target's start, already
         spoken (continuation: the text covers them and what follows); they are fed in delayed form and returned in
@@ -176,7 +176,8 @@ class S2(nn.Module):
         A cooler draw there removes most sudden high, metallic syllables (CS-62).
         end_hold: each take refuses END the first end_hold times it draws it (draws again without END), so a last
         word is finished before the take stops (CS-62: last word spoken 87% -> 99%).
-        fuse: run the alt stream in the main batch (one temporal pass per frame); False: its own pass (reference)."""
+        fuse: run the alt stream in the main batch (one temporal pass per frame); False: its own pass (reference).
+        on_row: called with each drawn row [n, K] (delayed form: book 0 of frame r, books 1.. of frame r - 1)."""
         k = self.c.books
         dev = inp.device
         rows = []
@@ -305,6 +306,8 @@ class S2(nn.Module):
                         row[:, j + 1] = draw(mix(lj[:nb], lj[nb:] if two else None), None, depth_temp,
                                              depth_topk).clamp_max(GAP - 1)
             rows.append(row)
+            if on_row is not None:
+                on_row(row)
             ended = (row[:, 0] == GAP).cpu() & (last < 0)
             last[ended] = len(rows) - 1
             if bool((last >= 0).all()) or r == r0 + max_frames:
