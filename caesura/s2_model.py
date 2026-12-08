@@ -276,12 +276,12 @@ class S2(nn.Module):
                 if sil is not None:
                     run = torch.where(sil_set[row[:, 0].clamp_max(len(sil_set) - 1)], run + 1, torch.zeros_like(run))
                 if r > 0:
+                    hb = torch.cat([h, h_a]) if two else h  # both streams in one depth batch: half the calls
+                    nb = h.shape[0]  # n, or 2n with the level guidance
                     for j in range(k - 1):
                         prev = row[:, : k - 1].clone()
-                        la = self.pt.depth(h_a, prev)[:, j] if two else None  # the alt stream: n takes
-                        if guide:
-                            prev = torch.cat([prev, prev])
-                        row[:, j + 1] = draw(mix(self.pt.depth(h, prev)[:, j], la), None, depth_temp,
+                        lj = self.pt.depth(hb, torch.cat([prev] * (hb.shape[0] // n)))[:, j]
+                        row[:, j + 1] = draw(mix(lj[:nb], lj[nb:] if two else None), None, depth_temp,
                                              depth_topk).clamp_max(GAP - 1)
             rows.append(row)
             ended = (row[:, 0] == GAP).cpu() & (last < 0)
