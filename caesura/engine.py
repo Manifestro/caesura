@@ -139,7 +139,7 @@ class Caesura:
         from transformers import AutoTokenizer, MimiModel
 
         self.model, self.phon, self.norm, self.levels, self.dev = model, phon, norm, levels, device
-        self.text_guide = float(text_guide)  # default text guidance (weights trained with text dropout: 2)
+        self.text_guide = float(text_guide)  # default text guidance (from config.json; the 0.3 weights: 1.5)
         self.tok = AutoTokenizer.from_pretrained(TOKENIZER)
         if len(self.tok) != vocab:
             raise ValueError(f"tokenizer {len(self.tok)} != checkpoint vocab {vocab}")
@@ -234,14 +234,14 @@ class Caesura:
         return self.mimi.decode(c).audio_values[0, 0].float().cpu().numpy()
 
     @torch.no_grad()
-    def say(self, text: str, level: int | None = 1, strength: float = 2.0, temperature: float = 0.8,
+    def say(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
             topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
             detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3) -> np.ndarray:
         """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the default voice).
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.
         strength: guidance on the level (1 off; 2-3 steer harder at twice the compute per step).
-        text_strength: guidance on the text (fewer dropped or misread words; 1 off; None: the weights' default, 2
-        for weights trained for it). Adds a second stream: about 1.5x the compute per step.
+        text_strength: guidance on the text (fewer dropped or misread words; 1 off; None: the weights' default, 1.5
+        in the 0.3 weights). Adds a second stream: about 1.5x the compute per step.
         detail_temperature / detail_topk: sampling of the acoustic detail (Mimi books 1..7) apart from the content;
         a cooler draw avoids sudden high, metallic syllables (None: temperature / topk).
         end_hold: refuse the end of speech this many times before stopping, so the last word is finished (0: off).

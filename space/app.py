@@ -48,7 +48,7 @@ with gr.Blocks(title="Caesura") as demo:
                                 info=", ".join(f"{k}: {v}" for k, v in VOICES.items()))
             level = gr.Radio([0, 1, 2], value=1, label="Level", info="0 calm, 1 lively, 2 very lively")
             with gr.Accordion("More", open=False):
-                strength = gr.Slider(1.0, 3.0, value=2.0, step=0.5, label="Level strength",
+                strength = gr.Slider(1.0, 3.0, value=3.0, step=0.5, label="Level strength",
                                      info="1 turns the level guidance off; higher steers harder")
                 seed = gr.Number(value=-1, precision=0, label="Seed", info="-1: a new take every time")
             btn = gr.Button("Speak", variant="primary")

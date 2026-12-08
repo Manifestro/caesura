@@ -110,13 +110,17 @@ or pick one per call with `say(..., voice="ivy")`. Any 3–10 s clip (24 kHz mon
 |---|---|---|
 | `voice` | `leo` | a built-in voice or a WAV path |
 | `level` | `1` | `0` calm, `1` lively, `2` very lively, `None` unconditioned |
-| `strength` | `2.0` | guidance on the level; `1` turns it off, higher steers harder at twice the compute |
-| `temperature` | `0.8` | sampling temperature |
+| `strength` | `3.0` | guidance on the level; `1` turns it off, higher steers harder at twice the compute |
+| `text_strength` | `None` | guidance on the text: fewer dropped or misread words; `None` takes the weights' default (1.5), `1` turns it off |
+| `temperature` | `0.8` | sampling temperature of the content |
+| `detail_temperature` | `0.5` | sampling temperature of the acoustic detail (Mimi codebooks 1–7, top-k 50); a cooler draw avoids sudden high, metallic syllables |
+| `end_hold` | `3` | refuse the end of speech this many times, so the last word is finished; `0` turns it off |
 | `seed` | `None` | fix it to get the same take again |
 
-Text is cleaned before synthesis: quotes and apostrophes are dropped, `!` is read as `.`, and a missing final stop is
-added so the speech ends instead of trailing off. With the released checkpoint (trained on normalised text), numbers,
-ordinals and currency are spelled out.
+Text is cleaned before synthesis: quotes are dropped (apostrophes inside words are kept), `!` is read as `.`, `;` and
+`:` between words are read as breaks, and a missing final stop is added so the speech ends instead of trailing off.
+With the released checkpoint (trained on normalised text), numbers, ordinals, currency, times (`9:30`), years and dates
+are spelled out the way people say them, and accented Latin letters are folded (`José` → `Jose`).
 
 A GPU is recommended: on one RTX PRO 6000, 16 s of speech take about 5.5 s to generate with level guidance on.
 
