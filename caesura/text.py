@@ -72,6 +72,10 @@ def clean_text(text: str) -> str:
     t = re.sub(r"(?<=[^\W\d_])'(?=[^\W\d_])", "\x00", t)
     t = re.sub("[\"'\u201a\u201b\u201c\u201d\u201e\u00ab\u00bb`]", "", t).replace("\x00", "'")
     t = re.sub(r"\s+", " ", t).strip().replace("!", ".")
+    # ";" and ":" between words are read as sentence / clause breaks: training transcripts almost never have them and
+    # one-take errors cluster after them ("about: sleep" came out "about banish sleep"); times like 9:07 stay
+    t = re.sub(r"\s*;\s*(\w)", lambda m: ". " + m.group(1).upper(), t)
+    t = re.sub(r"(?<!\d)\s*:\s*(?!\d)", ", ", t)
     if t and t[-1] not in ".?":
         t = t.rstrip(",;:-–— ") + "."
     return t
