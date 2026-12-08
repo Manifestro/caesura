@@ -88,7 +88,7 @@ tts.save(audio, "out.wav")  # 24 kHz mono
 ```
 
 Streaming: `stream()` takes the same arguments and yields 24 kHz chunks while the speech is generated, the first
-after 240 ms of audio, then every 480 ms. With the same `seed` the chunks join into the audio `say()` returns.
+after 240 ms of audio, then every 480 ms. With the same `seed` the chunks carry the same speech as `say()`.
 
 ```python
 for chunk in tts.stream("Okay, so here's the plan for tomorrow.", voice="ivy", seed=1):

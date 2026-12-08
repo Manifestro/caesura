@@ -262,8 +262,8 @@ class Caesura:
                chunk_frames: int = 6, first_frames: int = 3, context_frames: int = 50):
         """say() as it is generated: yields 24 kHz mono float chunks, the first after first_frames frames (240 ms
         of audio), then every chunk_frames frames (480 ms). The same draws as say() with the same seed; each chunk is
-        decoded with context_frames frames of the audio before it, so the joined chunks match say() to decoding
-        precision. Generation runs in a worker thread; leaving the loop early stops it at the next frame."""
+        decoded with context_frames frames of the audio before it, so the joined chunks are say()'s codes and closely
+        match its audio (say() decodes each segment whole). Generation runs in a worker thread; leaving the loop early stops it at the next frame."""
         import queue
         import threading
 
@@ -295,6 +295,7 @@ class Caesura:
         done = 0  # frames of seg already sent
         b0 = None  # book 0 of the row before: its frame is complete once the next row brings books 1..
         first = True
+        nseg = 0
 
         def audio(upto):  # seg frames [done, upto) as audio, decoded with context before them
             nonlocal done
@@ -318,12 +319,12 @@ class Caesura:
                 if ev[0] == "piece":
                     if ev[1]:  # a continuation: the segment's last frame (held back) gets its books 1.. again
                         b0 = int(seg.pop()[0])
-                    else:
+                    else:  # a fresh piece: a new segment, 0.25 s after the one before (as say(), empty ones too)
                         if len(seg) > done:
                             yield audio(len(seg))
-                        if seg:
+                        if nseg:
                             yield np.zeros(int(0.25 * SR), np.float32)
-                        seg, done, b0 = [], 0, None
+                        seg, done, b0, nseg = [], 0, None, nseg + 1
                     continue
                 row = ev[1]
                 if b0 is not None:
@@ -336,6 +337,7 @@ class Caesura:
                     yield audio(len(seg) - 1)
         finally:
             stop.set()
+            th.join()  # the worker ends at its next frame: nothing runs on after the caller moves on
 
     def _segments(self, text, level, strength, temperature, topk, seed, voice, text_strength, detail_temperature,
                   detail_topk, end_hold, on_piece=None, on_row=None) -> list:
