@@ -70,11 +70,12 @@ class S2(nn.Module):
         return ([self.text.weight, self.sep.weight, self.typ.weight] + (list(self.phon.parameters()) if self.n_phon else [])
                 + ([self.lvl.weight] if self.n_lvl else []))
 
-    def hidden(self, inp, txt, typ, sep, cache=None, pos: int = 0):
+    def hidden(self, inp, txt, typ, sep, cache=None, pos: int = 0, mask=None):
         """inp [B, L, K] ids < NIN (BOS off audio); txt [B, L] (-1 off text) or [B, L, 1 + P] (column 0 the BPE id,
         columns 1.. the word's phonemes, 0 off text); typ [B, L]; sep [B, L] bool.
         cache (generation): a list of per-layer-pass key/value slots ([] before the prefill); pos: the position of
-        inp's first row (the number of positions already in the cache)."""
+        inp's first row (the number of positions already in the cache). mask: bool [B, 1, t, keys] for every
+        attention (see Attn), None: causal."""
         T = self.pt.temporal
         ph = None
         if txt.dim() == 3:
@@ -110,14 +111,14 @@ class S2(nn.Module):
             return cache[i]
 
         for b in T.prelude:
-            e = b(e, cos, sin, kv())
+            e = b(e, cos, sin, kv(), mask)
         s = e
         for _ in range(self.c.loops):
             s = T.adapter(torch.cat([T.ns(s), e], -1))
             for b in T.core:
-                s = b(s, cos, sin, kv())
+                s = b(s, cos, sin, kv(), mask)
         for b in T.coda:
-            s = b(s, cos, sin, kv())
+            s = b(s, cos, sin, kv(), mask)
         return T.out(s)
 
     def forward(self, inp, txt, typ, sep, nxt):
@@ -154,7 +155,7 @@ class S2(nn.Module):
     def generate_n(self, inp, txt, typ, sep, max_frames: int, temp: float = 0.8, topk: int = 250, tgt=None,
                    n: int = 1, use_cache: bool = True, sil=None, lvl_guide: float = 1.0,
                    alt=None, alt_guide: float = 1.0, depth_temp: float | None = None, depth_topk: int | None = None,
-                   end_hold: int = 0):
+                   end_hold: int = 0, fuse: bool = True):
         """One prefix (batch 1) ending with the SEP tgt position -> n takes sampled side by side (one batch), each
         raw target codes [f, K] (f <= max_frames new frames). tgt: raw codes [m, K] of the target's start, already
         spoken (continuation: the text covers them and what follows); they are fed in delayed form and returned in
@@ -174,7 +175,8 @@ class S2(nn.Module):
         depth_temp / depth_topk: sampling of books 1.. (the acoustic detail) apart from book 0; None: temp / topk.
         A cooler draw there removes most sudden high, metallic syllables (CS-62).
         end_hold: each take refuses END the first end_hold times it draws it (draws again without END), so a last
-        word is finished before the take stops (CS-62: last word spoken 87% -> 99%)."""
+        word is finished before the take stops (CS-62: last word spoken 87% -> 99%).
+        fuse: run the alt stream in the main batch (one temporal pass per frame); False: its own pass (reference)."""
         k = self.c.books
         dev = inp.device
         rows = []
@@ -218,6 +220,22 @@ class S2(nn.Module):
             inp, txt, typ = (torch.cat([z, z]) for z in (inp, txt, typ))
             sep = torch.cat([sep, sep_u])
             nt1, ty1, se1 = (torch.cat([z, z]) for z in (nt1, ty1, se1))
+        nb = inp.shape[0]  # rows of the main stream: n, or 2n with the level guidance
+        # Both streams in one batch (one temporal pass per frame): the alt prefix, shorter by the text rows, is
+        # left-padded to the main one's length and its pad keys masked. RoPE sees only position differences, so the
+        # shift by the pad changes nothing; a pad query sees itself only (no empty softmax row).
+        fuse = fuse and two and use_cache and inp.shape[1] >= alt[0].shape[1]
+        mask = valid = None
+        if fuse:
+            p_ = inp.shape[1] - alt[0].shape[1]
+            padl = lambda z: torch.cat([z[:, :1].expand(-1, p_, *z.shape[2:]), z], 1)  # noqa: E731
+            inp, txt, typ, sep = (torch.cat([a_, padl(b_).to(a_.dtype)]) for a_, b_ in zip((inp, txt, typ, sep), alt))
+            L = inp.shape[1]
+            valid = torch.ones(inp.shape[0], L, dtype=torch.bool, device=dev)
+            valid[nb:, :p_] = False
+            mask = ((torch.ones(L, L, dtype=torch.bool, device=dev).tril()[None] & valid[:, None, :])
+                    | torch.eye(L, dtype=torch.bool, device=dev)[None])[:, None]
+            nt1, ty1, se1 = (torch.cat([a_, b_.to(a_.dtype)]) for a_, b_ in zip((nt1, ty1, se1), a1))
 
         def mix(lg, lg_alt=None):  # -> [n, V] guided logits (float); without guidance: as is
             if lg_alt is not None and guide:  # both: c + (gl - 1)(c - uncond) + (ga - 1)(c - alt)
@@ -257,8 +275,12 @@ class S2(nn.Module):
                 run += int(tail.long().cumprod(0).sum())
         for r in range(r0, r0 + max_frames + 1):
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda"):
-                h = self.hidden(*x_in, cache=cache, pos=pos)[:, -1]
-                h_a = self.hidden(*x_a, cache=cache_a, pos=pos_a)[:, -1] if two else None
+                if fuse:
+                    hh = self.hidden(*x_in, cache=cache, pos=pos, mask=mask)[:, -1]
+                    h, h_a = hh[:nb], hh[nb:]
+                else:
+                    h = self.hidden(*x_in, cache=cache, pos=pos)[:, -1]
+                    h_a = self.hidden(*x_a, cache=cache_a, pos=pos_a)[:, -1] if two else None
                 row = torch.full((n, k), BOS, dtype=torch.long, device=dev)
                 lg0 = mix(self.pt.head0(h), self.pt.head0(h_a) if two else None)
                 ban = None
@@ -277,7 +299,6 @@ class S2(nn.Module):
                     run = torch.where(sil_set[row[:, 0].clamp_max(len(sil_set) - 1)], run + 1, torch.zeros_like(run))
                 if r > 0:
                     hb = torch.cat([h, h_a]) if two else h  # both streams in one depth batch: half the calls
-                    nb = h.shape[0]  # n, or 2n with the level guidance
                     for j in range(k - 1):
                         prev = row[:, : k - 1].clone()
                         lj = self.pt.depth(hb, torch.cat([prev] * (hb.shape[0] // n)))[:, j]
@@ -290,7 +311,8 @@ class S2(nn.Module):
                 break
             row_in = row.clone()
             row_in[row_in == GAP] = BOS
-            if two:  # the alt stream (batch n) sees the same new row
+            ra = row_in
+            if two and not fuse:  # the alt stream (batch n) sees the same new row
                 new_a = (row_in[:, None], *a1)
                 if use_cache:
                     pos_a += x_a[0].shape[1]
@@ -299,6 +321,10 @@ class S2(nn.Module):
                     x_a = tuple(torch.cat([a_, b_], 1) for a_, b_ in zip(x_a, new_a))
             if guide:
                 row_in = torch.cat([row_in, row_in])
+            if fuse:
+                row_in = torch.cat([row_in, ra])
+                valid = torch.cat([valid, valid.new_ones(valid.shape[0], 1)], 1)
+                mask = valid[:, None, None, :]
             if use_cache:
                 pos += x_in[0].shape[1]
                 x_in = (row_in[:, None], nt1, ty1, se1)

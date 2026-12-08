@@ -82,9 +82,10 @@ class Attn(nn.Module):
         self.o = nn.Linear(d, d, bias=False)
         self.qn, self.kn = RMSNorm(self.hd), RMSNorm(self.hd)
 
-    def forward(self, x, cos=None, sin=None, cache=None):
+    def forward(self, x, cos=None, sin=None, cache=None, mask=None):
         """cache (generation): a list, [] before the prefill, then [k, v] of the positions seen so far; a call
-        with a filled cache takes one new position."""
+        with a filled cache takes one new position. mask: bool [B, 1, t, keys] (True = may attend) in place of the
+        causal rule (generation with rows of different start, left-padded)."""
         b, t, _ = x.shape
         q = self.qn(self.q(x).view(b, t, self.h, self.hd))
         k = self.kn(self.k(x).view(b, t, self.kv, self.hd))
@@ -103,7 +104,10 @@ class Attn(nn.Module):
         if self.kv != self.h:
             k = k.repeat_interleave(self.h // self.kv, dim=1)
             v = v.repeat_interleave(self.h // self.kv, dim=1)
-        y = F.scaled_dot_product_attention(q, k, v, is_causal=causal)
+        if mask is not None:
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        else:
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=causal)
         return self.o(y.transpose(1, 2).reshape(b, t, -1))
 
 
@@ -116,8 +120,8 @@ class Block(nn.Module):
         self.w3 = nn.Linear(d, ff, bias=False)
         self.w2 = nn.Linear(ff, d, bias=False)
 
-    def forward(self, x, cos=None, sin=None, cache=None):
-        x = x + self.attn(self.n1(x), cos, sin, cache)
+    def forward(self, x, cos=None, sin=None, cache=None, mask=None):
+        x = x + self.attn(self.n1(x), cos, sin, cache, mask)
         y = self.n2(x)
         return x + self.w2(F.silu(self.w1(y)) * self.w3(y))
 
