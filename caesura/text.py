@@ -1,16 +1,32 @@
 """Text normalisation, the same in training and at inference: one casing, numbers spelled out, one apostrophe,
-single spaces; plus the clean-up the release applies before synthesis (quotes and apostrophes dropped,
+single spaces; plus the clean-up the release applies before synthesis (quotes dropped, in-word apostrophes kept,
 exclamation marks read as statements, a final stop added)."""
 
 import re
 
 _INFLECT = None
+_LATIN_EXTRA = str.maketrans({"ß": "ss", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l",
+                              "Ł": "L", "đ": "d", "Đ": "D", "þ": "th", "Þ": "Th", "ı": "i"})
+
+
+def fold_latin(t: str) -> str:
+    """Latin letters with diacritics as plain ones (Göbekli -> Gobekli, café -> cafe, Straße -> Strasse): the
+    pronunciation lookup sees only a-z, and an "ö" used to split a word in two. Cyrillic is left as it is."""
+    import unicodedata
+
+    out = []
+    for ch in unicodedata.normalize("NFD", str(t).translate(_LATIN_EXTRA)):
+        if unicodedata.combining(ch) and out and "a" <= out[-1].lower() <= "z":
+            continue
+        out.append(ch)
+    return unicodedata.normalize("NFC", "".join(out))
 
 
 def norm_text(t: str) -> str:
     """Text normalisation (option --norm, the same at inference): one casing (lower: Raon texts are lower case,
     NaturalVoices cased), numbers spelled out, one apostrophe, single spaces; punctuation kept."""
     global _INFLECT
+    t = fold_latin(t)
     t = str(t).replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     if re.search(r"\d", t):
         if _INFLECT is None:
@@ -49,9 +65,12 @@ def _norm_ord(t: str) -> str:
 
 
 def clean_text(text: str) -> str:
-    """Only the words go to the model: quotes and apostrophes are dropped, "!" becomes ".", and a text without a
-    final stop gets one (without it the speech trails off as if more follows)."""
-    t = re.sub("[\"'\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u00ab\u00bb`]", "", str(text))
+    """Only the words go to the model: quotes are dropped, "!" becomes ".", and a text without a final stop gets one
+    (without it the speech trails off as if more follows). Apostrophes inside a word stay (didn't, it's), as in the
+    training texts: without them "didnt" is a word the model never saw."""
+    t = str(text).replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
+    t = re.sub(r"(?<=[^\W\d_])'(?=[^\W\d_])", "\x00", t)
+    t = re.sub("[\"'\u201a\u201b\u201c\u201d\u201e\u00ab\u00bb`]", "", t).replace("\x00", "'")
     t = re.sub(r"\s+", " ", t).strip().replace("!", ".")
     if t and t[-1] not in ".?":
         t = t.rstrip(",;:-–— ") + "."
