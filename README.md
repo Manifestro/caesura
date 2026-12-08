@@ -28,12 +28,13 @@ You choose how lively the speech is:
 
 | Level | Sounds like | Inserted fillers / 100 words | WER | UTMOS |
 |---|---|---|---|---|
-| `0` calm | a clear, composed speaker | 0.0 | 0.053 | 4.05 |
-| `1` lively | everyday conversation | 4.7 | 0.086 | 3.91 |
-| `2` very lively | thinking out loud | 11.3 | 0.070 | 3.88 |
+| `0` calm | a clear, composed speaker | 0.0 | 0.007 | 4.28 |
+| `1` lively | everyday conversation | 3.8 | 0.015 | 4.24 |
+| `2` very lively | thinking out loud | 7.7 | 0.013 | 4.17 |
 
-<sub>30 held-out texts, voice `leo`, one take each, level guidance 2, temperature 0.8; fillers counted in a verbatim
-Whisper large-v3 transcript beyond those written in the text; WER by Whisper large-v3; UTMOS22. For reference, two
+<sub>30 held-out texts, voice `leo`, one take each, package defaults (level guidance 3, text guidance 1.5); fillers
+counted in a verbatim Whisper large-v3 transcript beyond those written in the text; WER by Whisper large-v3; UTMOS22.
+0.2 on the same texts: WER 0.022 / 0.079 / 0.078, UTMOS 4.09 / 3.95 / 3.99, fillers 0 / 3.4 / 9.0. For reference, two
 commercial TTS systems insert 0 fillers on the same texts.</sub>
 
 ## Architecture
@@ -87,8 +88,8 @@ audio = tts.say("Honestly, I didn't expect that at all. But you know what, it ki
 tts.save(audio, "out.wav")  # 24 kHz mono
 ```
 
-Streaming: `stream()` takes the same arguments and yields 24 kHz chunks while the speech is generated, the first
-after 240 ms of audio, then every 480 ms. With the same `seed` the chunks carry the same speech as `say()`.
+Streaming: `stream()` takes the same arguments and yields 24 kHz chunks of 480 ms while the speech is generated;
+with the same `seed` they join into the audio `say()` returns.
 
 ```python
 for chunk in tts.stream("Okay, so here's the plan for tomorrow.", voice="ivy", seed=1):
@@ -118,7 +119,7 @@ or pick one per call with `say(..., voice="ivy")`. Any 3–10 s clip (24 kHz mon
 |---|---|---|
 | `voice` | `leo` | a built-in voice or a WAV path |
 | `level` | `1` | `0` calm, `1` lively, `2` very lively, `None` unconditioned |
-| `strength` | `3.0` | guidance on the level; `1` turns it off, higher steers harder at twice the compute |
+| `strength` | `3.0` | guidance on the level; `1` turns it off, higher steers harder |
 | `text_strength` | `None` | guidance on the text: fewer dropped or misread words; `None` takes the weights' default (1.5), `1` turns it off |
 | `temperature` | `0.8` | sampling temperature of the content |
 | `detail_temperature` | `0.5` | sampling temperature of the acoustic detail (Mimi codebooks 1–7, top-k 50); a cooler draw avoids sudden high, metallic syllables |
@@ -130,7 +131,8 @@ Text is cleaned before synthesis: quotes are dropped (apostrophes inside words a
 With the released checkpoint (trained on normalised text), numbers, ordinals, currency, times (`9:30`), years and dates
 are spelled out the way people say them, and accented Latin letters are folded (`José` → `Jose`).
 
-A GPU is recommended: on one RTX PRO 6000, 16 s of speech take about 5.5 s to generate with level guidance on.
+A GPU is recommended: on one A10G (AWS g5), a second of speech takes about 0.72 s to generate with the default
+guidance, and `stream()` starts playing after about 0.46 s, without gaps.
 
 ## Weights
 

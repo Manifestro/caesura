@@ -239,9 +239,9 @@ class Caesura:
             detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3) -> np.ndarray:
         """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the default voice).
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.
-        strength: guidance on the level (1 off; 2-3 steer harder at twice the compute per step).
+        strength: guidance on the level (1 off; higher steers harder; runs in the same batch).
         text_strength: guidance on the text (fewer dropped or misread words; 1 off; None: the weights' default, 1.5
-        in the 0.3 weights). Adds a second stream: about 1.5x the compute per step.
+        in the 0.3 weights). Runs as a second stream in the same batch: little extra time.
         detail_temperature / detail_topk: sampling of the acoustic detail (Mimi books 1..7) apart from the content;
         a cooler draw avoids sudden high, metallic syllables (None: temperature / topk).
         end_hold: refuse the end of speech this many times before stopping, so the last word is finished (0: off).
@@ -259,11 +259,12 @@ class Caesura:
     def stream(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
                topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
                detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3,
-               chunk_frames: int = 6, first_frames: int = 3, context_frames: int = 50):
-        """say() as it is generated: yields 24 kHz mono float chunks, the first after first_frames frames (240 ms
-        of audio), then every chunk_frames frames (480 ms). The same draws as say() with the same seed; each chunk is
-        decoded with context_frames frames of the audio before it, so the joined chunks are say()'s codes and closely
-        match its audio (say() decodes each segment whole). Generation runs in a worker thread; leaving the loop early stops it at the next frame."""
+               chunk_frames: int = 6, first_frames: int = 6, context_frames: int = 250):
+        """say() as it is generated: yields 24 kHz mono float chunks of chunk_frames frames (480 ms), the first after
+        first_frames frames (enough to play on without a gap where generation runs faster than real time). The same
+        draws as say() with the same seed; each chunk is decoded with context_frames frames of the audio before it
+        (250: Mimi's attention window), so the joined chunks match say()'s audio (CS-72: SNR 46-68 dB). Generation runs
+        in a worker thread; leaving the loop early stops it at the next frame."""
         import queue
         import threading
 
