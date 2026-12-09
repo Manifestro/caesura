@@ -12,9 +12,10 @@ Caesura places fillers, pauses and hesitations on its own, and lets you turn the
 [![PyPI](https://img.shields.io/pypi/v/caesura-tts.svg)](https://pypi.org/project/caesura-tts/)
 [![arXiv](https://img.shields.io/badge/arXiv-2612.05410-b31b1b.svg)](https://arxiv.org/abs/2612.05410)
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97-caesura--0.6B-yellow.svg)](https://huggingface.co/manifestro/caesura-0.6B)
+[![Try it on Spaces](https://img.shields.io/badge/%F0%9F%A4%97%20Spaces-try%20it-yellow.svg)](https://huggingface.co/spaces/manifestro/caesura)
 [![Demo](https://img.shields.io/badge/demo-manifestro.io-purple.svg)](https://manifestro.io/models/caesura)
 
-**[Paper](https://arxiv.org/abs/2612.05410) · [Listen](https://manifestro.io/models/caesura) · [Weights](https://huggingface.co/manifestro/caesura-0.6B)**
+**[Paper](https://arxiv.org/abs/2612.05410) · [Try it](https://huggingface.co/spaces/manifestro/caesura) · [Listen](https://manifestro.io/models/caesura) · [Weights](https://huggingface.co/manifestro/caesura-0.6B)**
 
 </div>
 
