@@ -20,6 +20,7 @@ dependencies = [
   "safetensors>=0.4",
   "tokenizers>=0.19",
   "num2words>=0.5.13",
+  "av>=12",
 ]
 
 [project.urls]

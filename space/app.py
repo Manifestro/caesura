@@ -1,34 +1,40 @@
-"""Caesura demo: text -> speech in a built-in voice, with the manner level on a dial."""
+"""Caesura demo: Kazakh, Russian or English text -> speech in a built-in voice or a cloned one (any 3-10 s clip),
+with the manner level on a dial."""
 
 import spaces  # noqa: F401  (ZeroGPU: must come before torch)
 import gradio as gr
 import numpy as np
 
-from caesura import VOICES, Caesura
+from caesura import DEFAULTS, VOICES, Caesura
 
 MAX_CHARS = 600
-tts = Caesura.from_pretrained(voice="leo")
+tts = Caesura.from_pretrained()
+AUTO = "auto (by the language)"
 
 EXAMPLES = [
-    ["Wait, you planned all of this for me? I thought we were just going out for dinner. This is wonderful.", "leo", 1],
-    ["So, honestly, I wasn't sure it would work at first. But we tried it anyway, and you know what? "
-     "It turned out way better than any of us expected.", "nora", 1],
-    ["Okay, so here's the thing about deadlines. Nobody actually believes them, but everybody plans around them.",
-     "arthur", 2],
+    ["Сәлеметсіз бе! Тапсырысыңыз қабылданды, курьер ертең сағат 14-те келеді.", "aruzhan", 1],
+    ["Короче, мен сізге объяснить етейін, карточкаңыз временно заблокирован болып тұр.", "nurlan", 1],
+    ["Здравствуйте! Подскажите, пожалуйста, удобно ли вам сейчас говорить? Это займёт буквально минуту.", "anna", 1],
+    ["Так, смотрите, ваш платёж прошёл, но деньги поступят на счёт только завтра утром.", "dmitry", 2],
+    ["Honestly, I didn't expect that at all. But you know what, it kind of makes sense.", "owen", 1],
     ["The meeting is moved to Thursday at ten. Please bring the quarterly numbers and the draft of the proposal.",
-     "ivy", 0],
+     "james", 0],
 ]
 
 
 @spaces.GPU(duration=60)
-def speak(text: str, voice: str, level: int, strength: float, seed: int):
+def speak(text: str, voice: str, clip, level: int, strength: float, seed: int):
     text = (text or "").strip()
     if not text:
         raise gr.Error("Type some text.")
     if len(text) > MAX_CHARS:
         raise gr.Error(f"At most {MAX_CHARS} characters in the demo.")
-    y = tts.say(text, voice=voice, level=int(level), strength=float(strength),
-                seed=None if seed is None or int(seed) < 0 else int(seed))
+    v = clip if clip else (None if voice == AUTO else voice)
+    try:
+        y = tts.say(text, voice=v, level=int(level), strength=float(strength),
+                    seed=None if seed is None or int(seed) < 0 else int(seed))
+    except ValueError as e:
+        raise gr.Error(str(e))
     return 24000, (np.clip(y, -1, 1) * 32767).astype(np.int16)
 
 
@@ -36,16 +42,20 @@ with gr.Blocks(title="Caesura") as demo:
     gr.Markdown(
         "# Caesura\n"
         "Text-to-speech that sounds like a person talking, not reading: fillers, pauses and hesitations come from the "
-        "model itself. **Level** sets how lively it is: 0 calm, 1 lively, 2 very lively.\n\n"
+        "model itself. Kazakh, Russian and English, and Kazakh mixed with Russian; the language is detected from the "
+        "text. **Level** sets how lively it is: 0 calm, 1 lively, 2 very lively. **Your voice**: upload or record "
+        "3-10 s of anyone speaking and Caesura talks in that voice, with no training and no extra time.\n\n"
         "[Paper](https://arxiv.org/abs/2612.05410) · [GitHub](https://github.com/Manifestro/caesura) · "
         "[Weights](https://huggingface.co/manifestro/caesura-0.6B) · `pip install caesura-tts`"
     )
     with gr.Row():
         with gr.Column():
             text = gr.Textbox(label="Text", lines=4, max_length=MAX_CHARS,
-                              value="Honestly, I didn't expect that at all. But you know what, it kind of makes sense.")
-            voice = gr.Dropdown(list(VOICES), value="leo", label="Voice",
-                                info=", ".join(f"{k}: {v}" for k, v in VOICES.items()))
+                              value="Сәлеметсіз бе! Тапсырысыңыз қабылданды, курьер ертең сағат 14-те келеді.")
+            voice = gr.Dropdown([AUTO] + list(VOICES), value=AUTO, label="Voice",
+                                info="auto: " + ", ".join(f"{k} {v}" for k, v in DEFAULTS.items()) + "; "
+                                     + ", ".join(f"{k}: {v}" for k, v in VOICES.items()))
+            clip = gr.Audio(sources=["upload", "microphone"], type="filepath", label="Your voice (optional): 3-10 s of clear speech; replaces the voice above")
             level = gr.Radio([0, 1, 2], value=1, label="Level", info="0 calm, 1 lively, 2 very lively")
             with gr.Accordion("More", open=False):
                 strength = gr.Slider(1.0, 3.0, value=3.0, step=0.5, label="Level strength",
@@ -55,7 +65,7 @@ with gr.Blocks(title="Caesura") as demo:
         with gr.Column():
             out = gr.Audio(label="Speech", type="numpy", autoplay=True)
     gr.Examples(EXAMPLES, inputs=[text, voice, level])
-    btn.click(speak, [text, voice, level, strength, seed], out)
+    btn.click(speak, [text, voice, clip, level, strength, seed], out)
 
 if __name__ == "__main__":
     demo.queue(max_size=20).launch()

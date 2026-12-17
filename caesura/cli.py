@@ -9,7 +9,7 @@ def main() -> None:
     names = "; ".join(f"{k}: {v}" for k, v in VOICES.items())
     ap = argparse.ArgumentParser(prog="caesura-say", description="Text to speech with a manner level.")
     ap.add_argument("text", nargs="?")
-    ap.add_argument("--voice", default=None, help=f"a built-in voice ({names}) or a 3-10 s 24 kHz mono WAV "
+    ap.add_argument("--voice", default=None, help=f"a built-in voice ({names}) or a 3-10 s clip of any speaker to clone (WAV; MP3 / OGG / M4A with PyAV) "
                     f"(default: by the text's language, {DEFAULTS})")
     ap.add_argument("--lang", default=None, choices=["en", "ru", "kk"], help="the text's language (default: detected)")
     ap.add_argument("--list-voices", action="store_true", help="print the built-in voices and exit")

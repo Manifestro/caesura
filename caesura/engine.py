@@ -7,12 +7,15 @@ Kazakh, Russian and English (Kazakh with Russian words too); the language is det
     audio = tts.say("Сәлеметсіз бе! Бір минут, қазір бәрін тексеріп беремін.", voice="aruzhan", level=1)
     tts.save(audio, "out.wav")
 
-A voice is a built-in name (caesura.voices()) or a 3-10 s clip of a speaker (24 kHz mono 16-bit WAV); it is the
-model's voice prompt.
+A voice is a built-in name (caesura.voices()) or a 3-10 s clip of any speaker (WAV of any rate; with PyAV also MP3,
+OGG / Opus, M4A): the model's voice prompt, so the voice is cloned with no training and no extra time.
+
+    audio = tts.say("Здравствуйте! Чем могу помочь?", voice="my_voice.ogg")
 """
 
 import json
 import re
+import warnings
 import wave
 from pathlib import Path
 
@@ -35,11 +38,80 @@ PAUSE_RUN = 7  # at most 7 silent frames (0.56 s) in a row; the weights' config.
 SILENCE = Path(__file__).resolve().parent / "silence_codes.json"
 
 
-def read_wav(path) -> np.ndarray:
-    with wave.open(str(path), "rb") as f:
-        if f.getframerate() != SR or f.getnchannels() != 1 or f.getsampwidth() != 2:
-            raise ValueError(f"{path}: need a 24 kHz mono 16-bit WAV")
-        return np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32) / 32768
+def _pcm_wav(path):
+    """A PCM WAV -> (float samples [T, C], rate), or None when it is not one the wave module reads."""
+    try:
+        with wave.open(str(path), "rb") as f:
+            sw, ch, sr = f.getsampwidth(), f.getnchannels(), f.getframerate()
+            raw = f.readframes(f.getnframes())
+    except (wave.Error, EOFError):
+        return None
+    if sw == 1:
+        y = (np.frombuffer(raw, np.uint8).astype(np.float32) - 128) / 128
+    elif sw == 2:
+        y = np.frombuffer(raw, "<i2").astype(np.float32) / 32768
+    elif sw == 3:
+        b = np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(np.int32)
+        y = ((b[:, 0] | (b[:, 1] << 8) | (b[:, 2] << 16)) << 8 >> 8).astype(np.float32) / 8388608
+    elif sw == 4:
+        y = np.frombuffer(raw, "<i4").astype(np.float32) / 2147483648
+    else:
+        return None
+    return y.reshape(-1, ch), sr
+
+
+def _resample(y: np.ndarray, sr: int) -> np.ndarray:
+    """Mono float at sr -> mono float at 24 kHz (PyAV's resampler)."""
+    if sr == SR:
+        return y
+    try:
+        import av
+    except ImportError as e:
+        raise ValueError(f"a {sr} Hz clip needs resampling to 24 kHz: pip install av") from e
+    fr = av.AudioFrame.from_ndarray(np.ascontiguousarray(y, np.float32)[None], format="flt", layout="mono")
+    fr.sample_rate = sr
+    rs = av.AudioResampler(format="flt", layout="mono", rate=SR)
+    out = [o.to_ndarray().reshape(-1) for o in rs.resample(fr)] + [o.to_ndarray().reshape(-1) for o in rs.resample(None)]
+    return np.concatenate(out) if out else np.zeros(0, np.float32)
+
+
+def read_audio(path) -> np.ndarray:
+    """Any audio file -> 24 kHz mono float: WAV of any rate, width and channel count; with PyAV also MP3, OGG / Opus
+    (messenger voice notes), M4A, FLAC, WebM."""
+    got = _pcm_wav(path)
+    if got is not None:
+        y, sr = got
+        return _resample(y.mean(1), sr)
+    try:
+        import av
+    except ImportError as e:
+        raise ValueError(f"{path}: not a PCM WAV; other formats need PyAV: pip install av") from e
+    parts = []
+    with av.open(str(path)) as ic:
+        rs = av.AudioResampler(format="flt", layout="mono", rate=SR)
+        for f in ic.decode(audio=0):
+            parts += [o.to_ndarray().reshape(-1) for o in rs.resample(f)]
+        parts += [o.to_ndarray().reshape(-1) for o in rs.resample(None)]
+    if not parts:
+        raise ValueError(f"{path}: no audio in the file")
+    return np.concatenate(parts).astype(np.float32)
+
+
+read_wav = read_audio  # the 0.1-0.3 name
+
+
+def trim_silence(y: np.ndarray, floor_db: float = -40.0, pad: float = 0.1) -> np.ndarray:
+    """Cut the silence before the first and after the last 20 ms frame within floor_db of the loudest one."""
+    n = int(0.02 * SR)
+    if len(y) < 2 * n:
+        return y
+    m = len(y) // n
+    rms = np.sqrt((y[: m * n].reshape(m, n) ** 2).mean(1) + 1e-12)
+    on = np.flatnonzero(rms > rms.max() * 10 ** (floor_db / 20))
+    if not len(on):
+        return y
+    a, b = max(0, on[0] * n - int(pad * SR)), min(len(y), (on[-1] + 1) * n + int(pad * SR))
+    return y[a:b]
 
 
 def chunks(text: str, max_words: int) -> list:
@@ -161,7 +233,7 @@ class Caesura:
     def from_pretrained(cls, repo: str = REPO, voice=None, device: str | None = None,
                         revision: str | None = None) -> "Caesura":
         """Weights (model.safetensors + config.json) and built-in voices from a Hugging Face repo or a local folder.
-        voice: a built-in name, a WAV path, 24 kHz mono float samples, or None: the default voice of each text's
+        voice: a built-in name, an audio file of any speaker, samples, or None: the default voice of each text's
         language (caesura.DEFAULTS). revision: for the default repo, the tag this package was released with."""
         from safetensors.torch import load_model
 
@@ -200,22 +272,33 @@ class Caesura:
         return self
 
     def prompt(self, voice, max_sec: float = 10.0) -> np.ndarray:
-        """A voice -> its prompt codes [n, K]: a built-in name, a WAV path, or 24 kHz mono float samples (the last
-        max_sec seconds are used)."""
+        """A voice -> its prompt codes [n, K]: a built-in name, an audio file (read_audio), 24 kHz mono float samples,
+        or (rate, samples) as Gradio gives them. Silence at the edges is cut; the last max_sec seconds are used."""
         if isinstance(voice, str) and voice in VOICES:
             if voice not in self._voices:
                 codes = np.load(_fetch(self.source or REPO, f"voices/{voice}.npy", self.revision))
                 self._voices[voice] = np.asarray(codes, np.int64)
             return self._voices[voice]
+        sr = SR
         if isinstance(voice, (str, Path)):
             if not Path(voice).is_file():
                 raise ValueError(f"voice {voice!r}: not a built-in voice ({', '.join(VOICES)}) and not a file")
-            voice = read_wav(voice)
-        y = np.asarray(voice, np.float32)
+            voice = read_audio(voice)
+        elif isinstance(voice, tuple) and len(voice) == 2 and np.isscalar(voice[0]):
+            sr, voice = int(voice[0]), voice[1]
+        y = np.asarray(voice)
+        if np.issubdtype(y.dtype, np.integer):
+            y = y.astype(np.float32) / float(np.iinfo(y.dtype).max + 1)
+        y = y.astype(np.float32)
+        if y.ndim == 2:  # [T, C] (or [C, T] with few channels first)
+            y = y.mean(0) if y.shape[0] < y.shape[1] and y.shape[0] <= 8 else y.mean(1)
+        y = trim_silence(_resample(y, sr))
+        if len(y) < 2 * SR:
+            warnings.warn(f"the voice clip has {len(y) / SR:.1f} s of sound; 3-10 s of clear speech clones best")
         return self.encode(y[-int(max_sec * SR):])
 
     def set_voice(self, voice, max_sec: float = 10.0) -> None:
-        """The default voice for say(): a built-in name, a WAV path, or 24 kHz mono float samples."""
+        """The default voice for say(): a built-in name, an audio file of any speaker, or samples (see prompt)."""
         self.voice = self.prompt(voice, max_sec)
 
     def speech_sec(self, text: str) -> float:
@@ -277,8 +360,8 @@ class Caesura:
             topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
             detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3,
             lang: str | None = None) -> np.ndarray:
-        """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the voice set with
-        set_voice / from_pretrained, else the default voice of the text's language).
+        """Text -> 24 kHz mono float audio. voice: a built-in name, an audio file of any speaker or samples (None:
+        the voice set with set_voice / from_pretrained, else the default voice of the text's language).
         lang: en, ru or kk (None: from the text; Kazakh with Russian words is kk).
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.
         strength: guidance on the level (1 off; higher steers harder; runs in the same batch).
