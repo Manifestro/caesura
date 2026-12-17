@@ -22,9 +22,10 @@ def fold_latin(t: str) -> str:
     return unicodedata.normalize("NFC", "".join(out))
 
 
-def norm_text(t: str) -> str:
+def norm_text(t: str, dates: bool = True) -> str:
     """Text normalisation (option --norm, the same at inference): one casing (lower: Raon texts are lower case,
-    NaturalVoices cased), numbers spelled out, one apostrophe, single spaces; punctuation kept."""
+    NaturalVoices cased), numbers spelled out, one apostrophe, single spaces; punctuation kept. dates=False: times,
+    years and dates are spelled as plain numbers (the 0.4 weights were trained so)."""
     global _INFLECT
     t = fold_latin(t)
     t = str(t).replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
@@ -48,7 +49,8 @@ def norm_text(t: str) -> str:
             t = _norm_ord(t)
         except Exception:
             pass
-        t = _norm_dates(t)
+        if dates:
+            t = _norm_dates(t)
         t = re.sub(n_re, num, t)
     return " ".join(t.lower().split())
 
@@ -112,3 +114,50 @@ def clean_text(text: str) -> str:
     if t and t[-1] not in ".?":
         t = t.rstrip(",;:-–— ") + "."
     return t
+
+
+# ---------------------------------------------------------------- Kazakh and Russian (0.4 weights)
+
+KK_ONLY = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
+LANGS = ("en", "ru", "kk")
+
+
+def detect_lang(text: str) -> str:
+    """kk if the text has a letter only Kazakh uses, ru if it has other Cyrillic, else en. Mixed Kazakh with Russian
+    words is kk."""
+    if KK_ONLY & set(text):
+        return "kk"
+    return "ru" if re.search("[А-Яа-яЁё]", text) else "en"
+
+
+def spell_numbers(t: str, lang: str) -> str:
+    """Digits in a Kazakh or Russian text as words ("12 500 теңге" -> "он екі мың бес жүз теңге"): the training texts
+    have numbers only as words. Groups of three digits after a space join the number before them; a decimal comma or
+    point is read as a fraction. A number num2words cannot read is spelled digit by digit."""
+    if not re.search(r"\d", t):
+        return t
+    from num2words import num2words
+
+    code = "kz" if lang == "kk" else "ru"
+
+    def word(m):
+        x = re.sub(r"\s", "", m.group(0)).replace(",", ".")
+        try:
+            return " " + num2words(float(x) if "." in x else int(x), lang=code) + " "
+        except Exception:
+            return " " + " ".join(num2words(int(c), lang=code) for c in x if c.isdigit()) + " "
+
+    t = re.sub(r"\+(?=\s*\d)", "", t)  # "+7 701 ..." -> "7 701 ..."
+    t = re.sub(r"%", " процентов" if lang == "ru" else " пайыз", t)
+    t = re.sub(r"₸", " теңге" if lang == "kk" else " тенге", t)
+    # "12 500 теңге": groups of three after a space are one sum only before a currency word (a phone number
+    # "701 123 45 67" is read group by group)
+    t = re.sub(r"\d{1,3}(?:[ \u00a0]\d{3})+(?=\s*(?:теңге|тенге|тг|руб|рубл|доллар|евро|сом|\$))", word, t)
+    t = re.sub(r"\d+(?:[.,]\d+)?", word, t)
+    return re.sub(r"\s+([.,?!])", r"\1", re.sub(r"\s+", " ", t)).strip()
+
+
+def norm_cyr(t: str) -> str:
+    """Kazakh / Russian text: one casing, one apostrophe, single spaces (the 0.4 training normalisation)."""
+    t = str(t).replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').replace("«", '"').replace("»", '"')
+    return " ".join(t.lower().split())

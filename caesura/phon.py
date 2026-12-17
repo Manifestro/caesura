@@ -26,6 +26,13 @@ P = 24  # phonemes kept per word
 VERSION = "phon-1"  # bump when the pronunciation rules change (Data's cache key)
 DIGITS = "zero one two three four five six seven eight nine".split()
 WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*")
+# 0.4 weights (en + ru + kk): a Kazakh / Russian Cyrillic word gets its letters as symbols (both orthographies are close
+# to phonemic), appended after ARPAbet so the English ids stay; Latin words keep the rule above.
+CYR = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя" + "әғқңөұүһі"
+SYMBOLS_MULTI = SYMBOLS + ["c_" + ch for ch in CYR]
+N_SYM_MULTI = len(SYMBOLS_MULTI)
+_CYR_ID = {ch: N_SYM + i for i, ch in enumerate(CYR)}
+WORD_RE_MULTI = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*|[" + CYR + CYR.upper() + r"]+")
 
 _g2p = None
 _inflect = None
@@ -86,9 +93,16 @@ def pron(word_key: str) -> tuple:
     return tuple(ids[:P]) or (UNK,)
 
 
-def token_words(text: str, offsets) -> list:
+def pron_word(word_key: str, multi: bool = False) -> tuple:
+    """pron(), and with multi a Cyrillic word as its letters."""
+    if multi and word_key and word_key[0] in _CYR_ID:
+        return tuple(_CYR_ID.get(ch, UNK) for ch in word_key[:P]) or (UNK,)
+    return pron(word_key)
+
+
+def token_words(text: str, offsets, multi: bool = False) -> list:
     """Per token (char span (s, e) in text) the index of the word (WORD_RE match) it overlaps most, or -1."""
-    spans = [(m.start(), m.end()) for m in WORD_RE.finditer(text)]
+    spans = [(m.start(), m.end()) for m in (WORD_RE_MULTI if multi else WORD_RE).finditer(text)]
     out, j = [], 0
     for s, e in offsets:
         while j < len(spans) and spans[j][1] <= s:
@@ -105,21 +119,22 @@ def token_words(text: str, offsets) -> list:
     return out
 
 
-def words_of(text: str) -> list:
-    return [key(m.group(0)) for m in WORD_RE.finditer(text)]
+def words_of(text: str, multi: bool = False) -> list:
+    return [key(m.group(0)) for m in (WORD_RE_MULTI if multi else WORD_RE).finditer(text)]
 
 
-def text_rows(tok, text: str, max_text: int) -> np.ndarray:
-    """Inference: " " + text -> rows [n, 1 + P] exactly as Data builds them in training."""
+def text_rows(tok, text: str, max_text: int, multi: bool = False) -> np.ndarray:
+    """Inference: " " + text -> rows [n, 1 + P] exactly as Data builds them in training. multi: the 0.4 weights
+    (Cyrillic words as letters)."""
     t = " " + text
     enc = tok(t, add_special_tokens=False, return_offsets_mapping=True)
     ids, offs = enc["input_ids"][:max_text], enc["offset_mapping"][:max_text]
-    ws = words_of(t)
+    ws = words_of(t, multi)
     rows = np.zeros((len(ids), 1 + P), np.int64)
     rows[:, 0] = ids
-    for r, w in enumerate(token_words(t, offs)):
+    for r, w in enumerate(token_words(t, offs, multi)):
         if w >= 0:
-            ph = pron(ws[w])
+            ph = pron_word(ws[w], multi)
             rows[r, 1 : 1 + len(ph)] = ph
     return rows
 

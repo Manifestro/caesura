@@ -1,9 +1,10 @@
 """Caesura inference: text -> speech in a voice, with a manner level (0 calm, 1 lively, 2 very lively).
+Kazakh, Russian and English (Kazakh with Russian words too); the language is detected from the text or given.
 
     from caesura import Caesura
 
-    tts = Caesura.from_pretrained()  # weights from Hugging Face, voice "leo"
-    audio = tts.say("Honestly, I didn't expect that at all.", voice="nora", level=1)
+    tts = Caesura.from_pretrained()  # weights from Hugging Face; the voice follows the text's language
+    audio = tts.say("Сәлеметсіз бе! Бір минут, қазір бәрін тексеріп беремін.", voice="aruzhan", level=1)
     tts.save(audio, "out.wav")
 
 A voice is a built-in name (caesura.voices()) or a 3-10 s clip of a speaker (24 kHz mono 16-bit WAV); it is the
@@ -20,8 +21,8 @@ import torch
 
 from .pt_model import BOS, GAP, Cfg
 from .s2_model import S2, T_PRM, T_TGT, T_TXT
-from .text import clean_text, norm_text
-from .voices import DEFAULT, REPO, VOICES
+from .text import LANGS, clean_text, detect_lang, norm_cyr, norm_text, spell_numbers
+from .voices import DEFAULTS, REPO, REVISION, VOICES
 
 K = 8  # Mimi codebooks used
 FPS = 12.5  # Mimi frames per second
@@ -30,7 +31,7 @@ LEN = 576  # the trained sequence length (prefix + speech)
 MIMI = "kyutai/mimi"
 MIMI_REV = "89091b3e466eb6a9d11e537bf26b144f194978f7"
 TOKENIZER = "openai-community/gpt2"
-PAUSE_RUN = 7  # at most 7 silent frames (0.56 s) in a row
+PAUSE_RUN = 7  # at most 7 silent frames (0.56 s) in a row; the weights' config.json may set its own (0.4: 10, 0.8 s)
 SILENCE = Path(__file__).resolve().parent / "silence_codes.json"
 
 
@@ -135,49 +136,65 @@ def _fetch(source: str, name: str, revision: str | None = None) -> str:
 
 class Caesura:
     def __init__(self, model: S2, vocab: int, phon: int, norm: bool, levels: int, device: torch.device,
-                 text_guide: float = 1.0):
+                 text_guide: float = 1.0, bpe: str | None = None, norm_dates: bool = True, pause_run: int = PAUSE_RUN):
+        """bpe: the Kazakh / Russian BPE of the 0.4 weights (None: English-only weights, GPT-2 tokens)."""
         from transformers import AutoTokenizer, MimiModel
 
         self.model, self.phon, self.norm, self.levels, self.dev = model, phon, norm, levels, device
-        self.text_guide = float(text_guide)  # default text guidance (from config.json; the 0.3 weights: 1.5)
+        self.text_guide = float(text_guide)  # default text guidance (from config.json; the 0.3 / 0.4 weights: 1.5)
+        self.norm_dates = bool(norm_dates)
         self.tok = AutoTokenizer.from_pretrained(TOKENIZER)
+        self.multi = bpe is not None  # en + ru + kk, a language tag as the first text row
+        if self.multi:
+            from .mtok import MultiTok
+
+            self.tok = MultiTok(self.tok, bpe)
         if len(self.tok) != vocab:
             raise ValueError(f"tokenizer {len(self.tok)} != checkpoint vocab {vocab}")
         self.mimi = MimiModel.from_pretrained(MIMI, revision=MIMI_REV, num_quantizers=K).to(device).eval()
-        self.sil = (torch.as_tensor(json.loads(SILENCE.read_text())["codes"]), PAUSE_RUN)
+        self.sil = (torch.as_tensor(json.loads(SILENCE.read_text())["codes"]), int(pause_run))
         self.voice = None
         self.source, self.revision = None, None  # where built-in voices are read from (a repo id or a folder)
         self._voices = {}
 
     @classmethod
-    def from_pretrained(cls, repo: str = REPO, voice=DEFAULT, device: str | None = None,
+    def from_pretrained(cls, repo: str = REPO, voice=None, device: str | None = None,
                         revision: str | None = None) -> "Caesura":
         """Weights (model.safetensors + config.json) and built-in voices from a Hugging Face repo or a local folder.
-        voice: a built-in name, a WAV path, 24 kHz mono float samples, or None to set it later."""
+        voice: a built-in name, a WAV path, 24 kHz mono float samples, or None: the default voice of each text's
+        language (caesura.DEFAULTS). revision: for the default repo, the tag this package was released with."""
         from safetensors.torch import load_model
 
+        if revision is None and repo == REPO:
+            revision = REVISION
         cfg = json.loads(Path(_fetch(repo, "config.json", revision)).read_text())
-        model = S2(Cfg(**cfg["arch"]), cfg["vocab"], cfg["phon"], cfg["levels"])
+        mt = cfg.get("mtok")
+        model = S2(Cfg(**cfg["arch"]), cfg["vocab"], cfg["phon"], cfg["levels"], multi=mt is not None)
         load_model(model, _fetch(repo, "model.safetensors", revision))
         dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self = cls(model.to(dev).eval(), cfg["vocab"], cfg["phon"], bool(cfg["norm"]), cfg["levels"], dev,
-                   float(cfg.get("text_guide", 1.0)))
+                   float(cfg.get("text_guide", 1.0)), None if mt is None else mt["bpe"],
+                   bool(cfg.get("norm_dates", True)), int(cfg.get("pause_run", PAUSE_RUN)))
         self.source, self.revision = repo, revision
         if voice is not None:
             self.set_voice(voice)
         return self
 
     @classmethod
-    def from_checkpoint(cls, path, voice=None, device: str | None = None, text_guide: float = 1.0) -> "Caesura":
+    def from_checkpoint(cls, path, voice=None, device: str | None = None, text_guide: float = 1.0,
+                        pause_run: int = PAUSE_RUN) -> "Caesura":
         """A training checkpoint (.pt, as in caesura-tts 0.1); built-in voice names are read from the default repo.
-        text_guide: the default text guidance (2 for checkpoints trained with text dropout, 1 = off otherwise)."""
+        text_guide: the default text guidance (2 for checkpoints trained with text dropout, 1 = off otherwise).
+        A multilingual checkpoint (en + ru + kk) was trained with dates spelled as plain numbers."""
         dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         ck = torch.load(path, map_location="cpu", weights_only=False)
         phon, levels = int(ck.get("phon", 0)), int(ck.get("levels", 0))
-        model = S2(Cfg(**ck["cfg"]), ck["vocab"], phon, levels)
+        mt = ck.get("mtok")
+        model = S2(Cfg(**ck["cfg"]), ck["vocab"], phon, levels, multi=bool(mt))
         model.load_state_dict(ck["model"])
-        self = cls(model.to(dev).eval(), ck["vocab"], phon, bool(ck.get("norm", 0)), levels, dev, text_guide)
-        self.source = REPO
+        self = cls(model.to(dev).eval(), ck["vocab"], phon, bool(ck.get("norm", 0)), levels, dev, text_guide,
+                   json.loads(mt)["bpe"] if mt else None, not mt, pause_run)
+        self.source, self.revision = REPO, REVISION
         if voice is not None:
             self.set_voice(voice)
         return self
@@ -205,15 +222,37 @@ class Caesura:
         """Seconds a piece needs: 175 spoken words/min or 11 letters/s, whichever is longer ("18,450" is one written
         word and five spoken ones), on the normalised text."""
         if self.norm:
-            text = norm_text(text)
-        return max(len(text.split()) * 60 / 175, len(re.sub(r"[^A-Za-z]", "", text)) / 11.0)
+            text = norm_text(text, self.norm_dates)
+        letters = re.sub(r"[\W\d_]", "", text) if self.multi else re.sub(r"[^A-Za-z]", "", text)
+        return max(len(text.split()) * 60 / 175, len(letters) / 11.0)
 
-    def text_input(self, text: str) -> np.ndarray:
+    def text_input(self, text: str, lang: str = "en") -> np.ndarray:
+        """Text -> the model's text rows: normalised as in training, numbers in a Kazakh / Russian text as words; with
+        the 0.4 weights the first row is the language tag."""
         from .phon import text_rows
 
+        if lang != "en":
+            text = spell_numbers(text, lang)
         if self.norm:
-            text = norm_text(text)
-        return text_rows(self.tok, text, 96)
+            text = norm_text(text, self.norm_dates) if lang == "en" else norm_cyr(text)
+        if not self.multi:
+            return text_rows(self.tok, text, 96)
+        rows = text_rows(self.tok, text, 95, multi=True)
+        tag = np.zeros((1, rows.shape[1]), np.int64)
+        tag[0, 0] = self.tok.lang_id(lang)
+        return np.concatenate([tag, rows])
+
+    def lang_of(self, text: str, lang: str | None = None) -> str:
+        """The language a text is spoken in: lang if given, else detected (Kazakh letters -> kk, other Cyrillic -> ru,
+        else en; mixed Kazakh with Russian words is kk). English-only weights speak only en."""
+        if not self.multi:
+            if lang not in (None, "en"):
+                raise ValueError("these weights speak only English (lang='en')")
+            return "en"
+        lang = lang or detect_lang(text)
+        if lang not in LANGS:
+            raise ValueError(f"lang: one of {', '.join(LANGS)}")
+        return lang
 
     @torch.no_grad()
     def encode(self, y: np.ndarray) -> np.ndarray:
@@ -236,8 +275,11 @@ class Caesura:
     @torch.no_grad()
     def say(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
             topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
-            detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3) -> np.ndarray:
-        """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the default voice).
+            detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3,
+            lang: str | None = None) -> np.ndarray:
+        """Text -> 24 kHz mono float audio. voice: a built-in name, a WAV path or samples (None: the voice set with
+        set_voice / from_pretrained, else the default voice of the text's language).
+        lang: en, ru or kk (None: from the text; Kazakh with Russian words is kk).
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.
         strength: guidance on the level (1 off; higher steers harder; runs in the same batch).
         text_strength: guidance on the text (fewer dropped or misread words; 1 off; None: the weights' default, 1.5
@@ -248,7 +290,7 @@ class Caesura:
         Long texts are spoken in pieces of <= 25 words at sentence boundaries, each continuing the previous one's
         audio, so intonation runs on across the boundary."""
         segs = self._segments(text, level, strength, temperature, topk, seed, voice, text_strength,
-                              detail_temperature, detail_topk, end_hold)
+                              detail_temperature, detail_topk, end_hold, lang=lang)
         out = []
         for k, sg in enumerate(segs):
             if k:
@@ -259,7 +301,7 @@ class Caesura:
     def stream(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
                topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
                detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3,
-               chunk_frames: int = 6, first_frames: int = 6, context_frames: int = 250):
+               chunk_frames: int = 6, first_frames: int = 6, context_frames: int = 250, lang: str | None = None):
         """say() as it is generated: yields 24 kHz mono float chunks of chunk_frames frames (480 ms), the first after
         first_frames frames (enough to play on without a gap where generation runs faster than real time). The same
         draws as say() with the same seed; each chunk is decoded with context_frames frames of the audio before it
@@ -284,7 +326,7 @@ class Caesura:
                 with torch.no_grad():  # grad mode is per thread
                     self._segments(text, level, strength, temperature, topk, seed, voice, text_strength,
                                    detail_temperature, detail_topk, end_hold,
-                                   on_piece=lambda cont: q.put(("piece", cont)), on_row=on_row)
+                                   on_piece=lambda cont: q.put(("piece", cont)), on_row=on_row, lang=lang)
                 q.put(("end",))
             except _Stop:
                 pass
@@ -341,12 +383,15 @@ class Caesura:
             th.join()  # the worker ends at its next frame: nothing runs on after the caller moves on
 
     def _segments(self, text, level, strength, temperature, topk, seed, voice, text_strength, detail_temperature,
-                  detail_topk, end_hold, on_piece=None, on_row=None) -> list:
+                  detail_topk, end_hold, on_piece=None, on_row=None, lang=None) -> list:
         """say()'s generation: raw codes [f, K] per segment (a fresh piece starts a segment, a continuation extends
         the last one). on_piece(continuation: bool) before each piece, on_row(row [K]) after each drawn row."""
+        lang = self.lang_of(text, lang)  # one language for the whole text
         prm = self.voice if voice is None else self.prompt(voice)
         if prm is None:
-            raise ValueError(f"no voice: pass voice= (one of {', '.join(VOICES)}, or a WAV path)")
+            if lang not in DEFAULTS or DEFAULTS[lang] not in VOICES:
+                raise ValueError(f"no voice: pass voice= (one of {', '.join(VOICES)}, or a WAV path)")
+            prm = self.prompt(DEFAULTS[lang])
         if not self.levels:  # a checkpoint without manner levels: the level is ignored
             level = None
         if level is not None and not 0 <= level < self.levels:
@@ -354,7 +399,7 @@ class Caesura:
         text = clean_text(text)
         g = float(strength) if level is not None else 1.0
         tg = self.text_guide if text_strength is None else float(text_strength)
-        base = len(build_prefix(prm, self.text_input("a"))[0]) - 1
+        base = len(build_prefix(prm, self.text_input("a", lang))[0]) - 1
         max_words = int(min(25, max(12, (LEN - 1 - base) / (1.4 + 6.9))))
         parts = chunks(text, max_words)
         if not parts:
@@ -367,13 +412,13 @@ class Caesura:
             est = int(sec * FPS * 1.6) + 25
             need = int(sec * FPS * 1.3) + 15
             plan = None
-            if prev_codes is not None and len(self.text_input(prev_part)) + len(self.text_input(part)) <= 94:
-                pi = build_prefix(prm, self.text_input(prev_part + " " + part), level)
+            if prev_codes is not None and len(self.text_input(prev_part, lang)) + len(self.text_input(part, lang)) <= 94:
+                pi = build_prefix(prm, self.text_input(prev_part + " " + part, lang), level)
                 room = LEN - len(pi[0]) - len(prev_codes) - 1
                 if room >= need:
                     plan = (pi, min(est, room), prev_codes)
             if plan is None:
-                pi = build_prefix(prm, self.text_input(part), level)
+                pi = build_prefix(prm, self.text_input(part, lang), level)
                 mf = min(est, LEN - len(pi[0]) - 1)
                 if mf < 12:
                     raise ValueError("the voice clip is too long for the model's window: use a shorter clip")

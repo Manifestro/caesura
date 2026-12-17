@@ -1,20 +1,22 @@
-"""caesura-say "text" --voice nora --level 1 -o out.wav"""
+"""caesura-say "Сәлеметсіз бе! Сізге қалай көмектесе аламын?" --voice aruzhan --level 1 -o out.wav"""
 
 import argparse
 
-from .voices import DEFAULT, REPO, VOICES
+from .voices import DEFAULTS, REPO, VOICES
 
 
 def main() -> None:
     names = "; ".join(f"{k}: {v}" for k, v in VOICES.items())
     ap = argparse.ArgumentParser(prog="caesura-say", description="Text to speech with a manner level.")
     ap.add_argument("text", nargs="?")
-    ap.add_argument("--voice", default=DEFAULT, help=f"a built-in voice ({names}) or a 3-10 s 24 kHz mono WAV")
+    ap.add_argument("--voice", default=None, help=f"a built-in voice ({names}) or a 3-10 s 24 kHz mono WAV "
+                    f"(default: by the text's language, {DEFAULTS})")
+    ap.add_argument("--lang", default=None, choices=["en", "ru", "kk"], help="the text's language (default: detected)")
     ap.add_argument("--list-voices", action="store_true", help="print the built-in voices and exit")
     ap.add_argument("--level", default="1", choices=["0", "1", "2", "none"], help="0 calm, 1 lively, 2 very lively")
     ap.add_argument("--strength", type=float, default=3.0, help="guidance on the level (1 = off)")
     ap.add_argument("--text-strength", type=float, default=None,
-                    help="guidance on the text (1 = off; default: the weights' own, 1.5 for the 0.3 weights)")
+                    help="guidance on the text (1 = off; default: the weights' own, 1.5)")
     ap.add_argument("--temperature", type=float, default=0.8)
     ap.add_argument("--detail-temperature", type=float, default=0.5,
                     help="sampling temperature of the acoustic detail (lower: fewer metallic syllables)")
@@ -40,7 +42,7 @@ def main() -> None:
     level = None if a.level == "none" else int(a.level)
     audio = tts.say(a.text, level=level, strength=a.strength, temperature=a.temperature, seed=a.seed,
                     text_strength=a.text_strength, detail_temperature=a.detail_temperature,
-                    end_hold=a.end_hold)
+                    end_hold=a.end_hold, lang=a.lang)
     Caesura.save(audio, a.out)
     print(a.out)
 

@@ -44,7 +44,7 @@ class PhonEnc(nn.Module):
 
 
 class S2(nn.Module):
-    def __init__(self, c: Cfg, vocab: int, phon: int = 0, levels: int = 0):
+    def __init__(self, c: Cfg, vocab: int, phon: int = 0, levels: int = 0, multi: bool = False):
         """phon: phonemes per word (0: BPE text only, recipe s2-v2). levels: manner levels (0: none); the level rides
         on the SEP tgt position as sep = 2 + level (sep 1: a separator without a level), its vector starts at zero."""
         super().__init__()
@@ -58,9 +58,9 @@ class S2(nn.Module):
         nn.init.zeros_(self.typ.weight)
         self.n_phon = phon
         if phon:
-            from .phon import N_SYM
+            from .phon import N_SYM, N_SYM_MULTI
 
-            self.phon = PhonEnc(N_SYM, phon, c.d)
+            self.phon = PhonEnc(N_SYM_MULTI if multi else N_SYM, phon, c.d)
         self.n_lvl = levels
         if levels:
             self.lvl = nn.Embedding(levels, c.d)
