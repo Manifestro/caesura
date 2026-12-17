@@ -155,7 +155,7 @@ def spell_numbers(t: str, lang: str) -> str:
     t = re.sub(r"₸", " теңге" if lang == "kk" else " тенге", t)
     # "12 500 теңге": groups of three after a space are one sum only before a currency word (a phone number
     # "701 123 45 67" is read group by group)
-    t = re.sub(r"\d{1,3}(?:[ \u00a0]\d{3})+(?=\s*(?:теңге|тенге|тг|руб|рубл|доллар|евро|сом|\$))", word, t)
+    t = re.sub(r"(?<!\d)\d{1,3}(?:[ \u00a0]\d{3})+(?=\s*(?:теңге|тенге|тг|руб|рубл|доллар|евро|сом|\$))", word, t)
     t = re.sub(r"\d+(?:[.,]\d+)?(?:-[^\W\d_]+)?", word, t)
     return re.sub(r"\s+([.,?!])", r"\1", re.sub(r"\s+", " ", t)).strip()
 
