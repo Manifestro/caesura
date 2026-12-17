@@ -141,11 +141,14 @@ def spell_numbers(t: str, lang: str) -> str:
     code = "kz" if lang == "kk" else "ru"
 
     def word(m):
-        x = re.sub(r"\s", "", m.group(0)).replace(",", ".")
+        x, _, suf = m.group(0).partition("-")
+        x = re.sub(r"\s", "", x).replace(",", ".")
         try:
-            return " " + num2words(float(x) if "." in x else int(x), lang=code) + " "
+            w = num2words(float(x) if "." in x else int(x), lang=code)
         except Exception:
-            return " " + " ".join(num2words(int(c), lang=code) for c in x if c.isdigit()) + " "
+            w = " ".join(num2words(int(c), lang=code) for c in x if c.isdigit())
+        # "14-те" -> "он төртте" (a Kazakh ending joins the number); a Russian ending ("23-го") is dropped
+        return " " + w + (suf if lang == "kk" else "") + " "
 
     t = re.sub(r"\+(?=\s*\d)", "", t)  # "+7 701 ..." -> "7 701 ..."
     t = re.sub(r"%", " процентов" if lang == "ru" else " пайыз", t)
@@ -153,7 +156,7 @@ def spell_numbers(t: str, lang: str) -> str:
     # "12 500 теңге": groups of three after a space are one sum only before a currency word (a phone number
     # "701 123 45 67" is read group by group)
     t = re.sub(r"\d{1,3}(?:[ \u00a0]\d{3})+(?=\s*(?:теңге|тенге|тг|руб|рубл|доллар|евро|сом|\$))", word, t)
-    t = re.sub(r"\d+(?:[.,]\d+)?", word, t)
+    t = re.sub(r"\d+(?:[.,]\d+)?(?:-[^\W\d_]+)?", word, t)
     return re.sub(r"\s+([.,?!])", r"\1", re.sub(r"\s+", " ", t)).strip()
 
 
