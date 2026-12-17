@@ -39,7 +39,7 @@ VOICES = {
 }
 
 # the voice say() uses when none is given, by the text's language
-DEFAULTS = {"kk": "aruzhan", "ru": "dmitry", "en": "emma"}
+DEFAULTS = {"kk": "aruzhan", "ru": "dmitry", "en": "owen"}
 DEFAULT = DEFAULTS["en"]
 
 
