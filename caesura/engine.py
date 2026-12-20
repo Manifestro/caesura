@@ -125,6 +125,9 @@ def chunks(text: str, max_words: int) -> list:
         cur = []
         for piece in re.split(r"(?<=,)\s+", s):
             w = piece.split()
+            if cur and len(cur) + len(w) > max_words:  # flush first: a long piece must not jump ahead of it
+                parts.append(" ".join(cur))
+                cur = []
             while len(w) > max_words:
                 parts.append(" ".join(w[:max_words]))
                 w = w[max_words:]
