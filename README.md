@@ -5,6 +5,7 @@
 **Text-to-speech that sounds like a person talking, not reading.**
 
 Caesura places fillers, pauses and hesitations on its own, and lets you turn the liveliness up or down with one dial.
+Kazakh, Russian and English.
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Manifestro/caesura/blob/main/LICENSE)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
@@ -29,14 +30,24 @@ You choose how lively the speech is:
 
 | Level | Sounds like | Inserted fillers / 100 words | WER | UTMOS |
 |---|---|---|---|---|
-| `0` calm | a clear, composed speaker | 0.0 | 0.007 | 4.28 |
-| `1` lively | everyday conversation | 3.8 | 0.015 | 4.24 |
-| `2` very lively | thinking out loud | 7.7 | 0.013 | 4.17 |
+| `0` calm | a clear, composed speaker | 1.2 | 0.025 | 4.30 |
+| `1` lively | everyday conversation | 8.4 | 0.021 | 4.19 |
+| `2` very lively | thinking out loud | 10.0 | 0.040 | 4.19 |
 
-<sub>30 held-out texts, voice `leo`, one take each, package defaults (level guidance 3, text guidance 1.5); fillers
-counted in a verbatim Whisper large-v3 transcript beyond those written in the text; WER by Whisper large-v3; UTMOS22.
-0.2 on the same texts: WER 0.022 / 0.079 / 0.078, UTMOS 4.09 / 3.95 / 3.99, fillers 0 / 3.4 / 9.0. For reference, two
-commercial TTS systems insert 0 fillers on the same texts.</sub>
+<sub>English: 30 held-out texts, voice `emma`, one take each, package defaults (level guidance 3, text guidance 1.5);
+fillers counted in a verbatim Whisper large-v3 transcript beyond those written in the text; WER by Whisper large-v3;
+UTMOS22. For reference, two commercial TTS systems insert 0 fillers on the same texts.</sub>
+
+Call-centre lines at level 1 (30 per language, two voices each, median WER):
+
+| Language | WER | UTMOS | Fillers / 100 words |
+|---|---|---|---|
+| Kazakh | 0.091 | 2.99 | 0.0 |
+| Russian | 0.000 | 3.36 | 0.6 |
+| English | 0.000 | 4.09 | 4.4 |
+
+<sub>Kazakh WER by abilmansplus/whisper-turbo-ksc2, Russian and English by Whisper large-v3. UTMOS22 is trained on
+English speech and rates Kazakh and Russian lower than English of the same quality.</sub>
 
 ## Architecture
 
@@ -54,13 +65,14 @@ time, conditioned on a single sequence:
   4 key/value heads, rotary positions. It predicts codebook 0 of the next frame.
 - **Depth transformer.** 6 layers of width 1024 predict codebooks 1–7 of the frame from the temporal state and the
   codebooks before them. Codebooks 1–7 run one frame behind codebook 0 (acoustic delay 1).
-- **Text with pronunciation.** Each GPT-2 BPE token also carries the ARPAbet phonemes of its word (CMUdict, with a
-  neural G2P for unknown words), encoded by a small transformer and added to the token embedding. Rare words and
-  names are read from how they sound, not guessed from BPE pieces.
+- **Text with pronunciation.** Each BPE token also carries the pronunciation of its word, encoded by a small
+  transformer and added to the token embedding: ARPAbet phonemes for English (CMUdict, with a neural G2P for unknown
+  words), the letters themselves for Kazakh and Russian. English uses the GPT-2 BPE, Kazakh and Russian a Cyrillic BPE,
+  and a language tag tells the model which one it reads. Kazakh text with Russian words in it is read as Kazakh.
 - **Manner level.** The level is a learned vector on the separator before the speech. It is dropped 20% of the time
   in training, so at inference the model can be pushed toward a level with classifier-free guidance:
   `logits = cond + (g − 1) · (cond − no level)`.
-- **Pause limit.** Codebook-0 codes that decode to silence are masked after 7 silent frames in a row (0.56 s), which
+- **Pause limit.** Codebook-0 codes that decode to silence are masked after 10 silent frames in a row (0.8 s), which
   removes the long dead air that sampling otherwise produces, at the same WER.
 - **Long texts** are spoken in pieces of up to 25 words at sentence boundaries. Each piece continues the previous
   one's audio, so intonation and tempo run on across the boundary instead of restarting.
@@ -69,8 +81,9 @@ time, conditioned on a single sequence:
 
 1. **Audio-only pretraining** on conversational speech: the temporal and depth transformers learn to continue Mimi
    codes, with no text.
-2. **Text-to-speech fine-tuning** on spontaneous speech (podcast and YouTube conversations), never read speech. The
-   targets keep every *um*, repeat and restart, so the model learns where people actually hesitate.
+2. **Text-to-speech fine-tuning** on spontaneous speech in English, Russian and Kazakh (podcast and YouTube
+   conversations, live dialogues), never read speech. The targets keep every *um*, repeat and restart, so the model
+   learns where people actually hesitate.
 3. **Manner levels.** Every training clip is labelled by how disfluent it is (fillers and repeats per 100 words in a
    verbatim transcript): level 0, 1 or 2.
 
@@ -85,40 +98,49 @@ from caesura import Caesura
 
 tts = Caesura.from_pretrained()  # downloads the weights from Hugging Face once
 
-audio = tts.say("Honestly, I didn't expect that at all. But you know what, it kind of makes sense.", voice="nora")
+audio = tts.say("Honestly, I didn't expect that at all. But you know what, it kind of makes sense.", voice="emma")
 tts.save(audio, "out.wav")  # 24 kHz mono
+
+tts.save(tts.say("Здравствуйте! Я всё проверил, платёж прошёл."), "ru.wav")  # the language is detected
+tts.save(tts.say("Сәлеметсіз бе! Төлеміңіз түсті, бәрі дұрыс.", voice="aigerim"), "kk.wav")
 ```
 
 Streaming: `stream()` takes the same arguments and yields 24 kHz chunks of 480 ms while the speech is generated;
 with the same `seed` they join into the audio `say()` returns.
 
 ```python
-for chunk in tts.stream("Okay, so here's the plan for tomorrow.", voice="ivy", seed=1):
+for chunk in tts.stream("Okay, so here's the plan for tomorrow.", voice="grace", seed=1):
     player.write(chunk)  # any audio sink that takes float32 samples
 ```
 
 From the command line:
 
 ```bash
-caesura-say "So here's the thing about deadlines." --voice arthur --level 2 -o out.wav
+caesura-say "So here's the thing about deadlines." --voice james --level 2 -o out.wav
 ```
 
 ### Voices
 
-| Voice | |
-|---|---|
-| `leo` | male, the default |
-| `arthur` | male |
-| `ivy` | female |
-| `nora` | female |
+Every built-in voice was invented by the model itself and belongs to no real person. Each was born speaking one
+language; any voice can speak every language.
 
-`caesura.voices()` and `caesura-say --list-voices` list them. Set a default with `Caesura.from_pretrained(voice="ivy")`
-or pick one per call with `say(..., voice="ivy")`. Any 3–10 s clip (24 kHz mono 16-bit WAV) works too:
-`voice="my_voice.wav"`; the built-in voices sound best.
+| Language | Female | Male |
+|---|---|---|
+| Kazakh | `aigerim`, `dana`, `aruzhan` (default), `madina`, `zhanar` | `nurlan`, `yerlan`, `daulet` |
+| Russian | `anna` | `ivan`, `dmitry` (default) |
+| English | `emma`, `grace`, `chloe`, `hannah` | `james`, `ethan`, `daniel`, `owen` (default) |
+| every language | `alina`, `sofia` | `timur`, `arman` |
+
+`caesura.voices()` and `caesura-say --list-voices` list them. Set a default with `Caesura.from_pretrained(voice="anna")`
+or pick one per call with `say(..., voice="anna")`. Without a voice, `say()` takes the default of the text's language.
+
+**Your own voice.** Pass a 3–10 s clip of any speaker: `voice="my_voice.wav"`. WAV of any sample rate, width and
+channel count works, and MP3, OGG / Opus voice notes and M4A too; silence at the edges is cut.
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `voice` | `leo` | a built-in voice or a WAV path |
+| `voice` | by language | a built-in voice or a clip to clone; `None` takes the default of the text's language |
+| `lang` | `None` | `en`, `ru` or `kk`; `None` detects it from the text |
 | `level` | `1` | `0` calm, `1` lively, `2` very lively, `None` unconditioned |
 | `strength` | `3.0` | guidance on the level; `1` turns it off, higher steers harder |
 | `text_strength` | `None` | guidance on the text: fewer dropped or misread words; `None` takes the weights' default (1.5), `1` turns it off |
@@ -129,11 +151,12 @@ or pick one per call with `say(..., voice="ivy")`. Any 3–10 s clip (24 kHz mon
 
 Text is cleaned before synthesis: quotes are dropped (apostrophes inside words are kept), `!` is read as `.`, `;` and
 `:` between words are read as breaks, and a missing final stop is added so the speech ends instead of trailing off.
-With the released checkpoint (trained on normalised text), numbers, ordinals, currency, times (`9:30`), years and dates
-are spelled out the way people say them, and accented Latin letters are folded (`José` → `Jose`).
+In English, numbers, ordinals, currency and times (`9:30`) are spelled out the way people say them, and accented
+Latin letters are folded (`José` → `Jose`). In Kazakh and Russian, numbers are written out as words, with the case
+ending of a Kazakh number joined to it (`14-те` → `он төртте`).
 
-A GPU is recommended: on one A10G (AWS g5), a second of speech takes about 0.72 s to generate with the default
-guidance, and `stream()` starts playing after about 0.46 s, without gaps.
+A GPU is recommended: on one A10G (AWS g5), a second of speech takes about 0.74 s to generate with the default
+guidance, and `stream()` starts playing after about 0.44 s, without gaps (RTX PRO 6000: 0.36 s and 0.23 s).
 
 ## Weights
 
@@ -146,10 +169,10 @@ The text-free conversational pretrained model (515M parameters) the TTS starts f
 
 ## Limitations
 
-- English only.
-- The built-in voices work best; zero-shot voice cloning is not part of this release.
+- Kazakh, Russian and English only.
+- Long numbers (sums with cents, large figures) and rare proper names are the main source of errors.
+- Kazakh at level 1 has almost no fillers: its liveliness comes from intonation and pauses.
 - Liveliness comes mostly from fillers and pauses; pitch and tempo vary less than in real speech.
-- Rare proper names are still the main source of errors.
 
 ## License
 
