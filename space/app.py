@@ -21,6 +21,13 @@ EXAMPLES = [
      "james", 0],
 ]
 
+# warm-up on the CPU at start: the built-in voices, the tokenizers, the G2P and its NLTK data are fetched here, not
+# inside the first GPU call (a cold start spent its 60 s GPU slot on downloads and failed)
+for _v in VOICES:
+    tts.prompt(_v)
+for _t, _v, _ in EXAMPLES:
+    tts.text_input(_t, tts.lang_of(_t))
+
 
 @spaces.GPU(duration=60)
 def speak(text: str, voice: str, clip, level: int, strength: float, seed: int):
