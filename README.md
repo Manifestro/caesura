@@ -5,7 +5,7 @@
 **Text-to-speech that sounds like a person talking, not reading.**
 
 Caesura places fillers, pauses and hesitations on its own, and lets you turn the liveliness up or down with one dial.
-Kazakh, Russian and English.
+Kazakh, Russian and English. Since 1.3 it also hears the emotion in your words, or takes one you ask for.
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Manifestro/caesura/blob/main/LICENSE)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
@@ -30,9 +30,9 @@ You choose how lively the speech is:
 
 | Level | Sounds like | Inserted fillers / 100 words | WER | UTMOS |
 |---|---|---|---|---|
-| `0` calm | a clear, composed speaker | 1.2 | 0.025 | 4.30 |
-| `1` lively | everyday conversation | 8.4 | 0.021 | 4.19 |
-| `2` very lively | thinking out loud | 10.0 | 0.040 | 4.19 |
+| `0` calm | a clear, composed speaker | 0.9 | 0.039 | 4.27 |
+| `1` lively | everyday conversation | 6.2 | 0.017 | 4.25 |
+| `2` very lively | thinking out loud | 8.7 | 0.023 | 4.19 |
 
 <sub>English: 30 held-out texts, voice `emma`, one take each, package defaults (level guidance 3, text guidance 1.5);
 fillers counted in a verbatim Whisper large-v3 transcript beyond those written in the text; WER by Whisper large-v3;
@@ -42,12 +42,22 @@ Call-centre lines at level 1 (30 per language, two voices each, median WER):
 
 | Language | WER | UTMOS | Fillers / 100 words |
 |---|---|---|---|
-| Kazakh | 0.091 | 2.99 | 0.0 |
-| Russian | 0.000 | 3.36 | 0.6 |
-| English | 0.000 | 4.09 | 4.4 |
+| Kazakh | 0.111 | 2.91 | 0.3 |
+| Russian | 0.000 | 3.32 | 2.1 |
+| English | 0.000 | 4.12 | 7.3 |
 
 <sub>Kazakh WER by abilmansplus/whisper-turbo-ksc2, Russian and English by Whisper large-v3. UTMOS22 is trained on
 English speech and rates Kazakh and Russian lower than English of the same quality.</sub>
+
+## What's new in 1.3
+
+- **Emotion from the words.** The model was fine-tuned on emotional speech (KazEmoTTS, Russian emotional dialogues,
+  NonverbalTTS): a happy, sad, angry or frightened line sounds that way on its own, in every voice.
+- **`emotion=`** (`happy`, `sad`, `angry`, `surprised`, `fearful`) pushes the delivery toward that emotion; strongest in
+  Kazakh, then Russian. Left out, the model decides from the text.
+- **Russian questions rise** at the end (+2.9 semitones against the same words as a statement).
+- English inserts somewhat fewer fillers at level 1 than 1.2 (6.2 vs 8.4 per 100 words). The 1.2 weights stay on
+  Hugging Face under the tag `v1.2` for `caesura-tts` 1.2.0.
 
 ## Architecture
 
@@ -103,6 +113,7 @@ tts.save(audio, "out.wav")  # 24 kHz mono
 
 tts.save(tts.say("Здравствуйте! Я всё проверил, платёж прошёл."), "ru.wav")  # the language is detected
 tts.save(tts.say("Сәлеметсіз бе! Төлеміңіз түсті, бәрі дұрыс.", voice="aigerim"), "kk.wav")
+tts.save(tts.say("Ойбай, қандай керемет жаңалық!", emotion="happy"), "kk_happy.wav")  # optional emotion
 ```
 
 Streaming: `stream()` takes the same arguments and yields 24 kHz chunks of 480 ms while the speech is generated;
@@ -117,6 +128,7 @@ From the command line:
 
 ```bash
 caesura-say "So here's the thing about deadlines." --voice james --level 2 -o out.wav
+caesura-say "Вот это да, я так рада вас слышать!" --emotion happy -o ru_happy.wav
 ```
 
 ### Voices
@@ -141,6 +153,7 @@ channel count works, and MP3, OGG / Opus voice notes and M4A too; silence at the
 |---|---|---|
 | `voice` | by language | a built-in voice or a clip to clone; `None` takes the default of the text's language |
 | `lang` | `None` | `en`, `ru` or `kk`; `None` detects it from the text |
+| `emotion` | `None` | `happy`, `sad`, `angry`, `surprised` or `fearful`; `None` lets the model read it from the words |
 | `level` | `1` | `0` calm, `1` lively, `2` very lively, `None` unconditioned |
 | `strength` | `3.0` | guidance on the level; `1` turns it off, higher steers harder |
 | `text_strength` | `None` | guidance on the text: fewer dropped or misread words; `None` takes the weights' default (1.5), `1` turns it off |
@@ -155,8 +168,8 @@ In English, numbers, ordinals, currency and times (`9:30`) are spelled out the w
 Latin letters are folded (`José` → `Jose`). In Kazakh and Russian, numbers are written out as words, with the case
 ending of a Kazakh number joined to it (`14-те` → `он төртте`).
 
-A GPU is recommended: on one A10G (AWS g5), a second of speech takes about 0.74 s to generate with the default
-guidance, and `stream()` starts playing after about 0.44 s, without gaps (RTX PRO 6000: 0.36 s and 0.23 s).
+A GPU is recommended: on one A10G (AWS g5), a second of speech takes about 0.75 s to generate with the default
+guidance, and `stream()` starts playing after about 0.46 s, without gaps (RTX PRO 6000: 0.40 s and 0.24 s).
 
 ## Weights
 
