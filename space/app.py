@@ -30,7 +30,7 @@ for _t, _v, _ in EXAMPLES:
 
 
 @spaces.GPU(duration=60)
-def speak(text: str, voice: str, clip, level: int, strength: float, seed: int):
+def speak(text: str, voice: str, clip, level: int, emotion: str, strength: float, seed: int):
     text = (text or "").strip()
     if not text:
         raise gr.Error("Type some text.")
@@ -39,6 +39,7 @@ def speak(text: str, voice: str, clip, level: int, strength: float, seed: int):
     v = clip if clip else (None if voice == AUTO else voice)
     try:
         y = tts.say(text, voice=v, level=int(level), strength=float(strength),
+                    emotion=None if emotion == AUTO else emotion,
                     seed=None if seed is None or int(seed) < 0 else int(seed))
     except ValueError as e:
         raise gr.Error(str(e))
@@ -51,7 +52,8 @@ with gr.Blocks(title="Caesura") as demo:
         "Text-to-speech that sounds like a person talking, not reading: fillers, pauses and hesitations come from the "
         "model itself. Kazakh, Russian and English, and Kazakh mixed with Russian; the language is detected from the "
         "text. **Level** sets how lively it is: 0 calm, 1 lively, 2 very lively. **Your voice**: upload or record "
-        "3-10 s of anyone speaking and Caesura talks in that voice, with no training and no extra time.\n\n"
+        "3-10 s of anyone speaking and Caesura talks in that voice, with no training and no extra time. **Emotion**: the "
+        "model reads it from the words; pick one to push the delivery toward it (strongest in Kazakh).\n\n"
         "[Paper](https://arxiv.org/abs/2612.05410) · [GitHub](https://github.com/Manifestro/caesura) · "
         "[Weights](https://huggingface.co/manifestro/caesura-0.6B) · `pip install caesura-tts`"
     )
@@ -64,6 +66,8 @@ with gr.Blocks(title="Caesura") as demo:
                                      + ", ".join(f"{k}: {v}" for k, v in VOICES.items()))
             clip = gr.Audio(sources=["upload", "microphone"], type="filepath", label="Your voice (optional): 3-10 s of clear speech; replaces the voice above")
             level = gr.Radio([0, 1, 2], value=1, label="Level", info="0 calm, 1 lively, 2 very lively")
+            emotion = gr.Dropdown([AUTO, "happy", "sad", "angry", "surprised", "fearful"], value=AUTO,
+                                  label="Emotion", info="auto: from the words")
             with gr.Accordion("More", open=False):
                 strength = gr.Slider(1.0, 3.0, value=3.0, step=0.5, label="Level strength",
                                      info="1 turns the level guidance off; higher steers harder")
@@ -72,7 +76,7 @@ with gr.Blocks(title="Caesura") as demo:
         with gr.Column():
             out = gr.Audio(label="Speech", type="numpy", autoplay=True)
     gr.Examples(EXAMPLES, inputs=[text, voice, level])
-    btn.click(speak, [text, voice, clip, level, strength, seed], out)
+    btn.click(speak, [text, voice, clip, level, emotion, strength, seed], out)
 
 if __name__ == "__main__":
     demo.queue(max_size=20).launch()

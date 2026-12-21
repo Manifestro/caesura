@@ -24,7 +24,7 @@ import torch
 
 from .pt_model import BOS, GAP, Cfg
 from .s2_model import S2, T_PRM, T_TGT, T_TXT
-from .text import LANGS, clean_text, detect_lang, norm_cyr, norm_text, spell_numbers
+from .text import EMOTIONS, LANGS, clean_text, detect_lang, norm_cyr, norm_text, spell_numbers
 from .voices import DEFAULTS, REPO, REVISION, VOICES
 
 K = 8  # Mimi codebooks used
@@ -312,15 +312,18 @@ class Caesura:
         letters = re.sub(r"[\W\d_]", "", text) if self.multi else re.sub(r"[^A-Za-z]", "", text)
         return max(len(text.split()) * 60 / 175, len(letters) / 11.0)
 
-    def text_input(self, text: str, lang: str = "en") -> np.ndarray:
+    def text_input(self, text: str, lang: str = "en", emotion: str | None = None) -> np.ndarray:
         """Text -> the model's text rows: normalised as in training, numbers in a Kazakh / Russian text as words; with
-        the 1.2 weights the first row is the language tag."""
+        the 1.2+ weights the first row is the language tag. emotion: its mark goes before the normalised text, as the
+        1.3 weights were trained."""
         from .phon import text_rows
 
         if lang != "en":
             text = spell_numbers(text, lang)
         if self.norm:
             text = norm_text(text, self.norm_dates) if lang == "en" else norm_cyr(text)
+        if emotion is not None:
+            text = f"{EMOTIONS[emotion]} {text}"
         if not self.multi:
             return text_rows(self.tok, text, 96)
         rows = text_rows(self.tok, text, 95, multi=True)
@@ -362,10 +365,12 @@ class Caesura:
     def say(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
             topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
             detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3,
-            lang: str | None = None) -> np.ndarray:
+            lang: str | None = None, emotion: str | None = None) -> np.ndarray:
         """Text -> 24 kHz mono float audio. voice: a built-in name, an audio file of any speaker or samples (None:
         the voice set with set_voice / from_pretrained, else the default voice of the text's language).
         lang: en, ru or kk (None: from the text; Kazakh with Russian words is kk).
+        emotion: happy, sad, angry, surprised or fearful pushes the delivery toward that emotion (1.3 weights;
+        strongest in Kazakh, then Russian). None (the default): the model picks the emotion from the words itself.
         level: 0 calm, 1 lively, 2 very lively, None unconditioned.
         strength: guidance on the level (1 off; higher steers harder; runs in the same batch).
         text_strength: guidance on the text (fewer dropped or misread words; 1 off; None: the weights' default, 1.5
@@ -376,7 +381,7 @@ class Caesura:
         Long texts are spoken in pieces of <= 25 words at sentence boundaries, each continuing the previous one's
         audio, so intonation runs on across the boundary."""
         segs = self._segments(text, level, strength, temperature, topk, seed, voice, text_strength,
-                              detail_temperature, detail_topk, end_hold, lang=lang)
+                              detail_temperature, detail_topk, end_hold, lang=lang, emotion=emotion)
         out = []
         for k, sg in enumerate(segs):
             if k:
@@ -387,7 +392,8 @@ class Caesura:
     def stream(self, text: str, level: int | None = 1, strength: float = 3.0, temperature: float = 0.8,
                topk: int = 250, seed: int | None = None, voice=None, text_strength: float | None = None,
                detail_temperature: float | None = 0.5, detail_topk: int | None = 50, end_hold: int = 3,
-               chunk_frames: int = 6, first_frames: int = 6, context_frames: int = 250, lang: str | None = None):
+               chunk_frames: int = 6, first_frames: int = 6, context_frames: int = 250, lang: str | None = None,
+               emotion: str | None = None):
         """say() as it is generated: yields 24 kHz mono float chunks of chunk_frames frames (480 ms), the first after
         first_frames frames (enough to play on without a gap where generation runs faster than real time). The same
         draws as say() with the same seed; each chunk is decoded with context_frames frames of the audio before it
@@ -412,7 +418,8 @@ class Caesura:
                 with torch.no_grad():  # grad mode is per thread
                     self._segments(text, level, strength, temperature, topk, seed, voice, text_strength,
                                    detail_temperature, detail_topk, end_hold,
-                                   on_piece=lambda cont: q.put(("piece", cont)), on_row=on_row, lang=lang)
+                                   on_piece=lambda cont: q.put(("piece", cont)), on_row=on_row, lang=lang,
+                                   emotion=emotion)
                 q.put(("end",))
             except _Stop:
                 pass
@@ -469,7 +476,7 @@ class Caesura:
             th.join()  # the worker ends at its next frame: nothing runs on after the caller moves on
 
     def _segments(self, text, level, strength, temperature, topk, seed, voice, text_strength, detail_temperature,
-                  detail_topk, end_hold, on_piece=None, on_row=None, lang=None) -> list:
+                  detail_topk, end_hold, on_piece=None, on_row=None, lang=None, emotion=None) -> list:
         """say()'s generation: raw codes [f, K] per segment (a fresh piece starts a segment, a continuation extends
         the last one). on_piece(continuation: bool) before each piece, on_row(row [K]) after each drawn row."""
         lang = self.lang_of(text, lang)  # one language for the whole text
@@ -482,10 +489,12 @@ class Caesura:
             level = None
         if level is not None and not 0 <= level < self.levels:
             raise ValueError(f"level: 0..{self.levels - 1}")
+        if emotion is not None and emotion not in EMOTIONS:
+            raise ValueError(f"emotion: one of {', '.join(EMOTIONS)} or None")
         text = clean_text(text)
         g = float(strength) if level is not None else 1.0
         tg = self.text_guide if text_strength is None else float(text_strength)
-        base = len(build_prefix(prm, self.text_input("a", lang))[0]) - 1
+        base = len(build_prefix(prm, self.text_input("a", lang, emotion))[0]) - 1
         max_words = int(min(25, max(12, (LEN - 1 - base) / (1.4 + 6.9))))
         parts = chunks(text, max_words)
         if not parts:
@@ -498,13 +507,14 @@ class Caesura:
             est = int(sec * FPS * 1.6) + 25
             need = int(sec * FPS * 1.3) + 15
             plan = None
-            if prev_codes is not None and len(self.text_input(prev_part, lang)) + len(self.text_input(part, lang)) <= 94:
-                pi = build_prefix(prm, self.text_input(prev_part + " " + part, lang), level)
+            if (prev_codes is not None
+                    and len(self.text_input(prev_part, lang, emotion)) + len(self.text_input(part, lang)) <= 94):
+                pi = build_prefix(prm, self.text_input(prev_part + " " + part, lang, emotion), level)
                 room = LEN - len(pi[0]) - len(prev_codes) - 1
                 if room >= need:
                     plan = (pi, min(est, room), prev_codes)
             if plan is None:
-                pi = build_prefix(prm, self.text_input(part, lang), level)
+                pi = build_prefix(prm, self.text_input(part, lang, emotion), level)
                 mf = min(est, LEN - len(pi[0]) - 1)
                 if mf < 12:
                     raise ValueError("the voice clip is too long for the model's window: use a shorter clip")

@@ -118,6 +118,10 @@ def clean_text(text: str) -> str:
 
 # ---------------------------------------------------------------- Kazakh and Russian (1.2 weights)
 
+# 1.3 weights: an optional emotion, a mark before the text (trained on KazEmoTTS, Russian emotional dialogues and
+# NonverbalTTS); without it the model reads the emotion from the words
+EMOTIONS = {"happy": "#", "sad": "%", "angry": "&", "surprised": "*", "fearful": "+"}
+
 KK_ONLY = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
 LANGS = ("en", "ru", "kk")
 

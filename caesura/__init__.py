@@ -4,4 +4,4 @@ from .engine import Caesura
 from .voices import DEFAULT, DEFAULTS, VOICES, voices
 
 __all__ = ["Caesura", "voices", "VOICES", "DEFAULT", "DEFAULTS"]
-__version__ = "1.2.0"
+__version__ = "1.3.0"

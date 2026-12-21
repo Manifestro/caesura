@@ -12,6 +12,8 @@ def main() -> None:
     ap.add_argument("--voice", default=None, help=f"a built-in voice ({names}) or a 3-10 s clip of any speaker to clone (WAV; MP3 / OGG / M4A with PyAV) "
                     f"(default: by the text's language, {DEFAULTS})")
     ap.add_argument("--lang", default=None, choices=["en", "ru", "kk"], help="the text's language (default: detected)")
+    ap.add_argument("--emotion", default=None, choices=["happy", "sad", "angry", "surprised", "fearful"],
+                    help="push the delivery toward an emotion (default: the model reads it from the words)")
     ap.add_argument("--list-voices", action="store_true", help="print the built-in voices and exit")
     ap.add_argument("--level", default="1", choices=["0", "1", "2", "none"], help="0 calm, 1 lively, 2 very lively")
     ap.add_argument("--strength", type=float, default=3.0, help="guidance on the level (1 = off)")
@@ -42,7 +44,7 @@ def main() -> None:
     level = None if a.level == "none" else int(a.level)
     audio = tts.say(a.text, level=level, strength=a.strength, temperature=a.temperature, seed=a.seed,
                     text_strength=a.text_strength, detail_temperature=a.detail_temperature,
-                    end_hold=a.end_hold, lang=a.lang)
+                    end_hold=a.end_hold, lang=a.lang, emotion=a.emotion)
     Caesura.save(audio, a.out)
     print(a.out)
 

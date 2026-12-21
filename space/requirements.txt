@@ -1,2 +1,2 @@
-caesura-tts==1.2.0
+caesura-tts==1.3.0
 spaces
