@@ -1,4 +1,4 @@
-"""Text tokens of the 0.4 weights (English + Kazakh + Russian): GPT-2 BPE for everything that is not a Cyrillic word
+"""Text tokens of the 1.2 weights (English + Kazakh + Russian): GPT-2 BPE for everything that is not a Cyrillic word
 (English words, digits, punctuation: exactly GPT-2's ids for English text), and a BPE trained on Kazakh + Russian words
 for Cyrillic words, its ids appended after GPT-2's. A Cyrillic word right after one space carries that space as a
 leading '▁' (as GPT-2's 'Ġ'). Three language ids follow: the language tag the model sees as the first text row.

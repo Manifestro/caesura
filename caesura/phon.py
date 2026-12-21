@@ -26,7 +26,7 @@ P = 24  # phonemes kept per word
 VERSION = "phon-1"  # bump when the pronunciation rules change (Data's cache key)
 DIGITS = "zero one two three four five six seven eight nine".split()
 WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*")
-# 0.4 weights (en + ru + kk): a Kazakh / Russian Cyrillic word gets its letters as symbols (both orthographies are close
+# 1.2 weights (en + ru + kk): a Kazakh / Russian Cyrillic word gets its letters as symbols (both orthographies are close
 # to phonemic), appended after ARPAbet so the English ids stay; Latin words keep the rule above.
 CYR = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя" + "әғқңөұүһі"
 SYMBOLS_MULTI = SYMBOLS + ["c_" + ch for ch in CYR]
@@ -124,7 +124,7 @@ def words_of(text: str, multi: bool = False) -> list:
 
 
 def text_rows(tok, text: str, max_text: int, multi: bool = False) -> np.ndarray:
-    """Inference: " " + text -> rows [n, 1 + P] exactly as Data builds them in training. multi: the 0.4 weights
+    """Inference: " " + text -> rows [n, 1 + P] exactly as Data builds them in training. multi: the 1.2 weights
     (Cyrillic words as letters)."""
     t = " " + text
     enc = tok(t, add_special_tokens=False, return_offsets_mapping=True)

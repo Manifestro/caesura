@@ -34,7 +34,7 @@ LEN = 576  # the trained sequence length (prefix + speech)
 MIMI = "kyutai/mimi"
 MIMI_REV = "89091b3e466eb6a9d11e537bf26b144f194978f7"
 TOKENIZER = "openai-community/gpt2"
-PAUSE_RUN = 7  # at most 7 silent frames (0.56 s) in a row; the weights' config.json may set its own (0.4: 10, 0.8 s)
+PAUSE_RUN = 7  # at most 7 silent frames (0.56 s) in a row; the weights' config.json may set its own (1.2: 10, 0.8 s)
 SILENCE = Path(__file__).resolve().parent / "silence_codes.json"
 
 
@@ -212,11 +212,11 @@ def _fetch(source: str, name: str, revision: str | None = None) -> str:
 class Caesura:
     def __init__(self, model: S2, vocab: int, phon: int, norm: bool, levels: int, device: torch.device,
                  text_guide: float = 1.0, bpe: str | None = None, norm_dates: bool = True, pause_run: int = PAUSE_RUN):
-        """bpe: the Kazakh / Russian BPE of the 0.4 weights (None: English-only weights, GPT-2 tokens)."""
+        """bpe: the Kazakh / Russian BPE of the 1.2 weights (None: English-only weights, GPT-2 tokens)."""
         from transformers import AutoTokenizer, MimiModel
 
         self.model, self.phon, self.norm, self.levels, self.dev = model, phon, norm, levels, device
-        self.text_guide = float(text_guide)  # default text guidance (from config.json; the 0.3 / 0.4 weights: 1.5)
+        self.text_guide = float(text_guide)  # default text guidance (from config.json; the 0.3 / 1.2 weights: 1.5)
         self.norm_dates = bool(norm_dates)
         self.tok = AutoTokenizer.from_pretrained(TOKENIZER)
         self.multi = bpe is not None  # en + ru + kk, a language tag as the first text row
@@ -314,7 +314,7 @@ class Caesura:
 
     def text_input(self, text: str, lang: str = "en") -> np.ndarray:
         """Text -> the model's text rows: normalised as in training, numbers in a Kazakh / Russian text as words; with
-        the 0.4 weights the first row is the language tag."""
+        the 1.2 weights the first row is the language tag."""
         from .phon import text_rows
 
         if lang != "en":

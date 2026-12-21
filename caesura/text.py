@@ -25,7 +25,7 @@ def fold_latin(t: str) -> str:
 def norm_text(t: str, dates: bool = True) -> str:
     """Text normalisation (option --norm, the same at inference): one casing (lower: Raon texts are lower case,
     NaturalVoices cased), numbers spelled out, one apostrophe, single spaces; punctuation kept. dates=False: times,
-    years and dates are spelled as plain numbers (the 0.4 weights were trained so)."""
+    years and dates are spelled as plain numbers (the 1.2 weights were trained so)."""
     global _INFLECT
     t = fold_latin(t)
     t = str(t).replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
@@ -116,7 +116,7 @@ def clean_text(text: str) -> str:
     return t
 
 
-# ---------------------------------------------------------------- Kazakh and Russian (0.4 weights)
+# ---------------------------------------------------------------- Kazakh and Russian (1.2 weights)
 
 KK_ONLY = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
 LANGS = ("en", "ru", "kk")
@@ -161,6 +161,6 @@ def spell_numbers(t: str, lang: str) -> str:
 
 
 def norm_cyr(t: str) -> str:
-    """Kazakh / Russian text: one casing, one apostrophe, single spaces (the 0.4 training normalisation)."""
+    """Kazakh / Russian text: one casing, one apostrophe, single spaces (the 1.2 training normalisation)."""
     t = str(t).replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').replace("«", '"').replace("»", '"')
     return " ".join(t.lower().split())

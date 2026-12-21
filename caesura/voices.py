@@ -6,7 +6,7 @@ person. Each was born speaking one language and is listed under it; any voice ca
 """
 
 REPO = "manifestro/caesura-0.6B"
-REVISION = "v0.4"  # the weights this package version was released with (a tag of REPO)
+REVISION = "v1.2"  # the weights this package version was released with (a tag of REPO)
 
 VOICES = {
     # Kazakh
